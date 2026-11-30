@@ -100,6 +100,82 @@ def extract_frame_features(frame: np.ndarray) -> np.ndarray:
     return vec
 
 
+def detect_quest_three_dots(frame: np.ndarray) -> bool:
+    """
+    Strictly detect Meta Quest's 3 horizontal pulsing white loading dots using
+    morphological top-hat + equidistant isolated-triplet geometry + neutral background guard.
+    """
+    h, w = frame.shape[:2]
+    y0, y1 = int(h * 0.48), int(h * 0.82)
+    x0, x1 = int(w * 0.32), int(w * 0.72)
+    roi = frame[y0:y1, x0:x1]
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+
+    ksize = max(11, int(round(w * 0.015)) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+    tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
+
+    mask = ((tophat > 38) & (gray > 140) & (hsv[:, :, 1] < 65)).astype(np.uint8) * 255
+    n, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+
+    min_d = max(3, int(w * 0.003))
+    max_d = max(14, int(w * 0.018))
+    dots = []
+    for i in range(1, n):
+        bw, bh, area = stats[i, 2], stats[i, 3], stats[i, 4]
+        if min_d <= bw <= max_d and min_d <= bh <= max_d:
+            aspect = bw / max(1, bh)
+            fill = area / max(1, bw * bh)
+            if 0.65 <= aspect <= 1.55 and fill >= 0.48:
+                dots.append((float(cents[i][0]), float(cents[i][1]), int(bw), int(bh)))
+
+    if len(dots) < 3:
+        return False
+
+    dots.sort(key=lambda d: d[0])
+    min_dx = w * 0.014
+    max_dx = w * 0.042
+    max_dy = max(4.0, h * 0.008)
+
+    for i in range(len(dots)):
+        for j in range(i + 1, len(dots)):
+            dx1 = dots[j][0] - dots[i][0]
+            if not (min_dx <= dx1 <= max_dx):
+                continue
+            if abs(dots[j][1] - dots[i][1]) > max_dy:
+                continue
+            for k in range(j + 1, len(dots)):
+                dx2 = dots[k][0] - dots[j][0]
+                if not (min_dx <= dx2 <= max_dx):
+                    continue
+                if abs(dots[k][1] - dots[j][1]) > max_dy:
+                    continue
+                if abs(dx1 - dx2) > max(3.5, dx1 * 0.22):
+                    continue
+                band_y = (dots[i][1] + dots[j][1] + dots[k][1]) / 3.0
+                left_bound = dots[i][0] - dx1 * 1.4
+                right_bound = dots[k][0] + dx2 * 1.4
+                neighbors = 0
+                for m, d in enumerate(dots):
+                    if m in (i, j, k):
+                        continue
+                    if abs(d[1] - band_y) <= max(14.0, h * 0.025) and left_bound <= d[0] <= right_bound:
+                        neighbors += 1
+                if neighbors == 0:
+                    # Verify local background around the 3 dots is neutral/low-saturation (passthrough or dark void, not bright VR sky/sand)
+                    cx, cy = int(dots[j][0]), int(band_y)
+                    pad = max(16, int(dx1 * 1.2))
+                    patch_hsv = hsv[max(0, cy - pad):min(hsv.shape[0], cy + pad), max(0, cx - pad):min(hsv.shape[1], cx + pad)]
+                    if patch_hsv.size > 0:
+                        med_s = float(np.median(patch_hsv[:, :, 1]))
+                        med_v = float(np.median(patch_hsv[:, :, 2]))
+                        # Quest 3-dots sit on either dark loading void (med_v < 110) or neutral passthrough room (med_s < 70 & med_v < 150)
+                        if med_v < 110.0 or (med_s < 70.0 and med_v < 150.0):
+                            return True
+    return False
+
+
 def has_ovr_metrics_hud(frame: np.ndarray) -> bool:
     """Detect OVR Metrics Tool neon-green HUD text pinned in the top-center band."""
     h, w = frame.shape[:2]
@@ -275,6 +351,7 @@ def detect_trim_points(
     times: List[float] = []
     scores: List[float] = []
     metrics_samples: List[Tuple[float, bool]] = []
+    three_dot_hits: List[float] = []
     use_model = model is not None and model.is_trained()
 
     frame_idx = 0
@@ -306,6 +383,8 @@ def detect_trim_points(
                 if need_cls:
                     times.append(t)
                     scores.append(model.score_frame(frame))
+                    if t <= min(35.0, duration * 0.45) and detect_quest_three_dots(frame):
+                        three_dot_hits.append(t)
                     if len(times) % 5 == 0:
                         metrics_samples.append((t, has_ovr_metrics_hud(frame)))
                     if progress_cb and len(times) % 15 == 0:
@@ -364,12 +443,21 @@ def detect_trim_points(
             else:
                 run = 0
 
-    # Snap intro cut past any intro black fade
-    for b_start, b_end in black_fades:
-        if b_end <= duration * 0.5 and abs(b_end - start_time) <= 2.0:
-            start_time = b_end
-            conf_start = max(conf_start, 0.9)
-            break
+    # STRICT 3-dot loading start point for all videos
+    clusters: List[List[float]] = []
+    for t_hit in three_dot_hits:
+        if not clusters or (t_hit - clusters[-1][-1]) > 1.2:
+            clusters.append([t_hit])
+        else:
+            clusters[-1].append(t_hit)
+    valid_clusters = [c for c in clusters if len(c) >= 3]
+    if valid_clusters:
+        first_cluster = valid_clusters[0]
+        start_time = first_cluster[0]
+        conf_start = 0.98
+    else:
+        start_time = 0.0
+        conf_start = 0.90
 
     # Snap ending cut right before the ending black fade (omitting black clip + outro)
     if black_fades:
@@ -384,8 +472,7 @@ def detect_trim_points(
                 end_time = candidates[-1][0]
                 conf_end = 0.85
 
-    if start_time > 0.5:
-        start_time = min(duration, start_time + 0.35)
+    # Exact start_time from strict 3-dot loading detector
     start_time = max(0.0, min(start_time, duration))
     end_time = max(start_time + 0.1, min(end_time, duration))
 
@@ -547,7 +634,7 @@ def check_audio_status(
     mean_db = float(m_mean.group(1)) if m_mean else -91.0
     max_db = float(m_max.group(1)) if m_max else -91.0
 
-    if max_db <= -50.0 or mean_db <= -55.0:
+    if max_db <= -45.0 or mean_db <= -45.0:
         return True, "⚠ MUTED", round(mean_db, 1)
     return False, "OK", round(mean_db, 1)
 
