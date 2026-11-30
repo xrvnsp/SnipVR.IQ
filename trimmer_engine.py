@@ -851,3 +851,42 @@ def pull_quest_files_adb(
         if pull_res.returncode == 0 and os.path.isfile(local_path):
             pulled.append(local_path)
     return pulled
+
+
+def pull_latest_screenshot_adb(
+    dest_dir: str,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> Optional[str]:
+    """Pull the newest screenshot (.jpg/.png) from /sdcard/Oculus/Screenshots into dest_dir."""
+    adb = ensure_adb(progress_cb=progress_cb)
+    kwargs = _adb_run_kwargs()
+
+    dev_res = subprocess.run([adb, "devices"], **kwargs, timeout=15)
+    lines = [l.strip() for l in (dev_res.stdout or "").splitlines()[1:] if l.strip()]
+    connected = [l for l in lines if l.endswith("\tdevice") or " device" in l]
+    if not connected:
+        raise RuntimeError(
+            "No authorized Meta Quest detected over USB.\n\n"
+            "1. Connect your Quest via USB cable.\n"
+            "2. Enable Developer Mode / USB Debugging and tap 'Allow' inside the headset."
+        )
+
+    remote_dir = "/sdcard/Oculus/Screenshots"
+    ls_res = subprocess.run([adb, "shell", f"ls -1t {remote_dir}"], **kwargs, timeout=15)
+    shots = [
+        f.strip()
+        for f in (ls_res.stdout or "").splitlines()
+        if f.strip().lower().endswith((".jpg", ".jpeg", ".png"))
+    ]
+    if not shots:
+        return None
+
+    latest = shots[0]
+    os.makedirs(dest_dir, exist_ok=True)
+    local_path = os.path.join(dest_dir, latest)
+    if progress_cb:
+        progress_cb(f"Pulling latest Quest screenshot: {latest}...")
+    pull_res = subprocess.run([adb, "pull", f"{remote_dir}/{latest}", local_path], **kwargs, timeout=60)
+    if pull_res.returncode == 0 and os.path.isfile(local_path):
+        return local_path
+    return None

@@ -1,5 +1,6 @@
 import ctypes
 import atexit
+import io
 import os
 import shutil
 import tempfile
@@ -33,6 +34,7 @@ from trimmer_engine import (
     get_video_info,
     list_quest_videos_adb,
     pull_from_quest_adb,
+    pull_latest_screenshot_adb,
     pull_quest_files_adb,
     trim_video_ffmpeg,
 )
@@ -45,6 +47,50 @@ except Exception:
     DND_FILES = None
     _BASE_TK = tk.Tk
     _HAS_TKDND = False
+
+
+def copy_image_to_windows_clipboard(image_path: str) -> None:
+    """Copy an image file as CF_DIB directly to the Windows clipboard (ready for Ctrl+V)."""
+    if os.name != "nt":
+        raise RuntimeError("Clipboard image copy is only supported on Windows.")
+    img = Image.open(image_path).convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, "BMP")
+    dib_data = buf.getvalue()[14:]  # Strip 14-byte BMP file header for CF_DIB
+
+    CF_DIB = 8
+    GMEM_MOVEABLE = 0x0002
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.c_bool
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.restype = ctypes.c_bool
+    user32.EmptyClipboard.restype = ctypes.c_bool
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.restype = ctypes.c_bool
+
+    hglobal = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(dib_data))
+    if not hglobal:
+        raise RuntimeError("GlobalAlloc failed while copying screenshot.")
+    ptr = kernel32.GlobalLock(hglobal)
+    ctypes.memmove(ptr, dib_data, len(dib_data))
+    kernel32.GlobalUnlock(hglobal)
+
+    if not user32.OpenClipboard(None):
+        raise RuntimeError("Could not open Windows clipboard.")
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(CF_DIB, hglobal):
+            raise RuntimeError("SetClipboardData failed.")
+    finally:
+        user32.CloseClipboard()
 
 
 def fmt_time(sec: float) -> str:
@@ -272,6 +318,36 @@ class VRAutoTrimmerApp(_BASE_TK):
         )
         self.quest_status_lbl.pack(side="left")
 
+        self.direct_save_btn = tk.Button(
+            quest_bar,
+            text="Direct Pull, Analyze & Save",
+            command=self._direct_pull_analyze_save_async,
+            bg="#059669",
+            fg="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=3,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+            state="disabled",
+        )
+        self.direct_save_btn.pack(side="right")
+
+        self.copy_shot_btn = tk.Button(
+            quest_bar,
+            text="Copy Latest Screenshot",
+            command=self._copy_latest_screenshot_async,
+            bg="#0284c7",
+            fg="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=3,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+            state="disabled",
+        )
+        self.copy_shot_btn.pack(side="right", padx=(0, 6))
+
         self.pull_latest_btn = tk.Button(
             quest_bar,
             text="Pull Latest Video",
@@ -285,7 +361,8 @@ class VRAutoTrimmerApp(_BASE_TK):
             cursor="hand2",
             state="disabled",
         )
-        self.pull_latest_btn.pack(side="right")
+        self.pull_latest_btn.pack(side="right", padx=(0, 6))
+
         tk.Button(
             quest_bar,
             text="Refresh Quest",
@@ -607,19 +684,26 @@ class VRAutoTrimmerApp(_BASE_TK):
                         text=f"● Quest Connected  |  Last in Oculus > VideoShots ({total_v}): {latest}",
                         fg="#86efac",
                     )
-                    self.pull_latest_btn.config(state="normal" if info.get("latest_video") else "disabled")
+                    has_vid = bool(info.get("latest_video"))
+                    self.pull_latest_btn.config(state="normal" if has_vid else "disabled")
+                    self.direct_save_btn.config(state="normal" if has_vid else "disabled")
+                    self.copy_shot_btn.config(state="normal")
                 elif not info.get("adb_ready"):
                     self.quest_status_lbl.config(
                         text="Quest USB: Click 'Refresh Quest' or 'Pull from Quest (USB)' to auto-setup ADB",
                         fg="#94a3b8",
                     )
                     self.pull_latest_btn.config(state="disabled")
+                    self.direct_save_btn.config(state="disabled")
+                    self.copy_shot_btn.config(state="disabled")
                 else:
                     self.quest_status_lbl.config(
                         text="○ Quest Not Detected over USB (connect USB & allow debugging inside headset)",
                         fg="#94a3b8",
                     )
                     self.pull_latest_btn.config(state="disabled")
+                    self.direct_save_btn.config(state="disabled")
+                    self.copy_shot_btn.config(state="disabled")
 
             self.after(0, apply_ui)
             if not manual:
@@ -728,6 +812,156 @@ class VRAutoTrimmerApp(_BASE_TK):
             except Exception as exc:
                 self.after(0, self._stop_loading_ui)
                 self.after(0, lambda e=exc: messagebox.showwarning("Quest USB", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _copy_latest_screenshot_async(self) -> None:
+        self._start_loading_ui("Pulling latest screenshot from Quest (Oculus > Screenshots)...")
+
+        def worker() -> None:
+            try:
+                shot_path = pull_latest_screenshot_adb(
+                    self._quest_temp_dir,
+                    progress_cb=lambda msg: self.after(0, lambda m=msg: self._update_loading_ui(m, 50.0)),
+                )
+                if not shot_path:
+                    self.after(0, self._stop_loading_ui)
+                    self.after(0, lambda: messagebox.showinfo("Quest Screenshots", "No screenshots found in /sdcard/Oculus/Screenshots."))
+                    return
+                copy_image_to_windows_clipboard(shot_path)
+                fname = os.path.basename(shot_path)
+                self.after(0, self._stop_loading_ui)
+                self.after(0, lambda f=fname: self.status_var.set(f"Copied {f} to clipboard — press Ctrl+V to paste!"))
+                self.after(0, lambda f=fname: messagebox.showinfo("Screenshot Copied", f"Latest Quest screenshot copied to clipboard:\n{f}\n\nPress Ctrl+V to paste anywhere!"))
+            except Exception as exc:
+                self.after(0, self._stop_loading_ui)
+                self.after(0, lambda e=exc: messagebox.showwarning("Copy Screenshot Failed", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _direct_pull_analyze_save_async(self) -> None:
+        self._start_loading_ui("Direct Pull: Loading latest video from Quest...")
+
+        def worker() -> None:
+            try:
+                pulled = pull_from_quest_adb(
+                    self._quest_temp_dir,
+                    latest_only=True,
+                    progress_cb=lambda msg: self.after(0, lambda m=msg: self._update_loading_ui(m, 25.0)),
+                )
+                if not pulled:
+                    self.after(0, self._stop_loading_ui)
+                    self.after(0, lambda: messagebox.showinfo("Quest USB", "No .mp4 recordings found in /sdcard/Oculus/VideoShots."))
+                    return
+
+                p = pulled[0]
+                fname = os.path.basename(p)
+                if p not in self.queue_paths:
+                    self.queue_paths.append(p)
+                    try:
+                        _, dur, _ = get_video_info(p)
+                    except Exception:
+                        dur = 0.0
+                    self.after(0, lambda p=p, f=fname, d=dur: self.tree.insert("", "end", iid=p, values=(f, fmt_time(d), "-", "-", "-", "-", "-", "-", "Analyzing...")))
+                else:
+                    self.after(0, lambda p=p: self.tree.set(p, "status", "Analyzing..."))
+
+                res = detect_trim_points(
+                    p,
+                    model=self.model if self.model.is_trained() else None,
+                    progress_cb=lambda msg: self.after(0, lambda m=msg: self.status_var.set(m)),
+                    frame_progress_cb=lambda cf, tf: self.after(
+                        0,
+                        lambda c=cf, t=tf: self._update_loading_ui(
+                            f"Analyzing {fname} — Frame {c:,} / {t:,} ({(c/t*100 if t else 0):.0f}%)",
+                            (c / t * 100.0) if t else 0.0,
+                        ),
+                    ),
+                )
+                self.detections[p] = res
+                kept = res.end_time - res.start_time
+                tr = max(0.0, res.duration - kept)
+
+                def ask_and_export() -> None:
+                    self._stop_loading_ui()
+                    self.tree.item(
+                        p,
+                        values=(
+                            fname,
+                            fmt_time(res.duration),
+                            fmt_time(res.start_time),
+                            fmt_time(res.end_time),
+                            fmt_time(kept),
+                            fmt_time(tr),
+                            "⚠ METRICS ON" if res.has_metrics_overlay else "Clean",
+                            res.audio_status,
+                            "Ready to Export",
+                        ),
+                        tags=("metrics_warn",) if (res.has_metrics_overlay or res.has_audio_issue) else (),
+                    )
+                    self._update_total_duration()
+                    self.tree.selection_set(p)
+                    self.tree.focus(p)
+                    self._on_select_queue_item()
+
+                    warns = []
+                    if res.has_metrics_overlay:
+                        warns.append("• OVR Metrics overlay detected throughout video")
+                    if res.has_audio_issue:
+                        warns.append(f"• Audio issue: {res.audio_status}")
+                    if warns:
+                        cont = messagebox.askyesno(
+                            "QA Warning Before Saving",
+                            f"Analyzed {fname} ({fmt_time(res.start_time)} → {fmt_time(res.end_time)}).\n\n"
+                            "⚠ Warnings found:\n" + "\n".join(warns) + "\n\nContinue saving trimmed video?",
+                        )
+                        if not cont:
+                            return
+
+                    stem, ext = os.path.splitext(fname)
+                    os.makedirs(self.output_dir, exist_ok=True)
+                    out_path = filedialog.asksaveasfilename(
+                        title="Save Trimmed Video As",
+                        initialdir=self.output_dir,
+                        initialfile=f"{stem}_trimmed{ext}",
+                        defaultextension=ext or ".mp4",
+                        filetypes=[("MP4 Video", "*.mp4"), ("All files", "*.*")],
+                    )
+                    if not out_path:
+                        return
+
+                    out_name = os.path.basename(out_path)
+                    self._start_loading_ui(f"Exporting {out_name} — 0%")
+                    self.tree.set(p, "status", "Exporting...")
+
+                    def export_worker() -> None:
+                        try:
+                            trim_video_ffmpeg(
+                                p,
+                                out_path,
+                                res.start_time,
+                                res.end_time,
+                                reencode=True,
+                                progress_cb=lambda pct: self.after(
+                                    0,
+                                    lambda pc=pct: self._update_loading_ui(f"Exporting {out_name} — {pc:.0f}%", pc),
+                                ),
+                            )
+                            self.after(0, self._stop_loading_ui)
+                            self.after(0, lambda: self.tree.set(p, "status", "Exported"))
+                            self.after(0, lambda: self.status_var.set(f"Saved trimmed video to {out_path}"))
+                            self.after(0, lambda: messagebox.showinfo("Export Complete", f"Saved trimmed video to:\n{out_path}"))
+                        except Exception as exc:
+                            self.after(0, self._stop_loading_ui)
+                            self.after(0, lambda: self.tree.set(p, "status", "Export Error"))
+                            self.after(0, lambda e=exc: messagebox.showerror("Export Error", str(e)))
+
+                    threading.Thread(target=export_worker, daemon=True).start()
+
+                self.after(0, ask_and_export)
+            except Exception as exc:
+                self.after(0, self._stop_loading_ui)
+                self.after(0, lambda e=exc: messagebox.showwarning("Direct Pull & Save Failed", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
