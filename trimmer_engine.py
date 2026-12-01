@@ -659,6 +659,7 @@ def find_adb() -> Optional[str]:
         os.path.join(app_dir, "platform_tools", "adb.exe"),
         os.path.join(_adb_cache_dir(), "adb.exe"),
         os.path.join(os.path.expanduser("~"), "AppData", "Local", "Android", "Sdk", "platform-tools", "adb.exe"),
+        r"C:\Program Files\Meta VR Developer Hub\resources\bin\adb.exe",
         r"C:\Program Files\Meta Quest Developer Hub\resources\bin\adb.exe",
         r"C:\platform-tools\adb.exe",
     ])
@@ -966,8 +967,9 @@ def pull_last_app_logs_adb(
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> Tuple[str, str, int, str]:
     """
-    Dump full logcat buffers (-b main -b system -b crash) from Meta Quest,
-    auto-detect the last run app's Package Name & PID, and save all logs for that app.
+    Pull full Unity / AndroidRuntime / DEBUG logs + last-run app PID logs from Meta Quest,
+    plus any persistent .log file under /sdcard/Android/data/<package>/files/.
+    Also expands Quest's logcat ring buffer to 16M so future runs aren't quickly overwritten.
     Returns (saved_path, preview_text, total_lines, detected_app_label).
     """
     import datetime
@@ -977,17 +979,30 @@ def pull_last_app_logs_adb(
     kwargs = _adb_run_kwargs()
 
     if progress_cb:
-        progress_cb("Pulling full logcat buffers (main, system, crash) from Quest...")
+        progress_cb("Pulling Unity, AndroidRuntime, DEBUG & full app logs from Quest...")
 
+    # 1. Dump clean Unity + AndroidRuntime + DEBUG (native crashes) buffer directly
+    unity_res = subprocess.run(
+        [adb, "logcat", "-d", "-v", "threadtime", "-s", "Unity", "AndroidRuntime", "DEBUG"],
+        **kwargs,
+        timeout=30,
+    )
+    unity_lines = [l for l in (unity_res.stdout or "").splitlines() if not l.startswith("--------- beginning of")]
+
+    # 2. Dump main + system + crash buffers to detect last launched app package & PID
     res = subprocess.run(
         [adb, "logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"],
         **kwargs,
         timeout=45,
     )
-    raw_log = res.stdout or ""
-    all_lines = raw_log.splitlines()
+    all_lines = (res.stdout or "").splitlines()
 
-    # 1. Auto-detect last run non-system app package & PID from logcat
+    # Best-effort: bump Quest logcat ring buffer to 16M so Horizon OS doesn't overwrite Unity logs every few minutes
+    try:
+        subprocess.run([adb, "logcat", "-G", "16M"], **kwargs, timeout=5)
+    except Exception:
+        pass
+
     skip_prefixes = (
         "com.oculus.",
         "com.meta.",
@@ -1017,60 +1032,86 @@ def pull_last_app_logs_adb(
                 detected_pid, detected_pkg = pid_c, pkg_c
                 break
 
-    # If still running right now, also check live pidof in case it restarted
+    live_pids: List[str] = []
     if detected_pkg:
         try:
             pid_res = subprocess.run([adb, "shell", "pidof", detected_pkg], **kwargs, timeout=8)
             live_pids = [p.strip() for p in (pid_res.stdout or "").split() if p.strip().isdigit()]
         except Exception:
             live_pids = []
-    else:
-        live_pids = []
 
     target_pids = set(live_pids)
     if detected_pid:
         target_pids.add(detected_pid)
 
-    # 2. Extract lines:
-    #    - If user typed a custom filter, match those tokens
-    #    - Otherwise (default), capture EVERY line belonging to the detected app's PID(s) + package mentions + crash lines
     kw = filter_keyword.strip()
     if kw:
         tokens = [t.strip().lower() for t in kw.split("|") if t.strip()]
         selected = [ln for ln in all_lines if any(tok in ln.lower() for tok in tokens)]
         label = f"Filter: {kw}"
-    elif target_pids or detected_pkg:
+    else:
+        seen = set()
         selected = []
         pkg_lower = (detected_pkg or "").lower()
+        for ln in unity_lines:
+            if ln not in seen:
+                seen.add(ln)
+                selected.append(ln)
         for ln in all_lines:
+            if "MessageExecutionMonitor" in ln:
+                continue
             parts = ln.split()
-            # threadtime format: MM-DD HH:MM:SS.mmm  PID  TID LEVEL TAG: msg
             line_pid = parts[2] if len(parts) >= 5 else ""
-            if line_pid in target_pids:
-                selected.append(ln)
-            elif pkg_lower and pkg_lower in ln.lower():
-                selected.append(ln)
-            elif any(c in ln for c in ("FATAL EXCEPTION", "SIGSEGV", "SIGABRT", "ANR in ")):
+            match = (
+                (line_pid in target_pids)
+                or (pkg_lower and pkg_lower in ln.lower())
+                or any(c in ln for c in ("FATAL EXCEPTION", "Fatal signal", "ANR in "))
+            )
+            if match and ln not in seen:
+                seen.add(ln)
                 selected.append(ln)
         pid_str = ", ".join(sorted(target_pids)) if target_pids else "unknown"
-        label = f"{detected_pkg or 'App'} (PID {pid_str})"
-    else:
-        selected = all_lines
-        label = "Full Device Logcat"
+        label = f"{detected_pkg or 'Unity/App'} (PID {pid_str})"
 
     os.makedirs(dest_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     safe_pkg = re.sub(r"[^A-Za-z0-9_.-]+", "_", detected_pkg or "quest_app")
     app_log_path = os.path.join(dest_dir, f"{safe_pkg}_log_{stamp}.txt")
     with open(app_log_path, "w", encoding="utf-8", errors="replace") as f:
-        f.write(f"# App: {label}\n# Extracted lines: {len(selected)} (from {len(all_lines)} total buffer lines)\n\n")
+        f.write(
+            f"# App: {label}\n"
+            f"# Unity/AndroidRuntime/DEBUG lines: {len(unity_lines)}\n"
+            f"# Total extracted lines: {len(selected)} (from {len(all_lines)} buffer lines)\n\n"
+        )
         f.write("\n".join(selected if selected else all_lines))
 
-    # Also save full raw logcat buffer alongside so nothing is ever lost
+    # Save full device logcat backup alongside
     raw_log_path = os.path.join(dest_dir, f"full_device_logcat_{stamp}.txt")
     with open(raw_log_path, "w", encoding="utf-8", errors="replace") as f:
         f.write("\n".join(all_lines))
 
+    # 3. Also check persistent app log files under /sdcard/Android/data/<pkg>/files/ (e.g. STCLogs)
+    pulled_persistent: Optional[str] = None
+    if detected_pkg:
+        try:
+            find_cmd = f"find /sdcard/Android/data/{detected_pkg}/files -type f \( -name '*.log' -o -name '*.txt' \) 2>/dev/null"
+            f_res = subprocess.run([adb, "shell", find_cmd], **kwargs, timeout=10)
+            remote_logs = [l.strip() for l in (f_res.stdout or "").splitlines() if l.strip()]
+            if remote_logs:
+                # Pick newest via ls -1t
+                ls_cmd = "ls -1t " + " ".join(f'"{r}"' for r in remote_logs[:30])
+                ls_res = subprocess.run([adb, "shell", ls_cmd], **kwargs, timeout=10)
+                ordered = [l.strip() for l in (ls_res.stdout or "").splitlines() if l.strip()]
+                newest_remote = ordered[0] if ordered else remote_logs[-1]
+                local_pers = os.path.join(dest_dir, f"persistent_{os.path.basename(newest_remote)}")
+                p_res = subprocess.run([adb, "pull", newest_remote, local_pers], **kwargs, timeout=30)
+                if p_res.returncode == 0 and os.path.isfile(local_pers):
+                    pulled_persistent = local_pers
+        except Exception:
+            pass
+
     display_lines = (selected if selected else all_lines)[-250:]
     preview = "\n".join(display_lines)
+    if pulled_persistent:
+        label = f"{label} + persistent log ({os.path.basename(pulled_persistent)})"
     return app_log_path, preview, len(selected), label

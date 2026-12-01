@@ -576,7 +576,7 @@ class VRAutoTrimmerApp(_BASE_TK):
 
         self.qa_status_lbl = tk.Label(
             flt_bar,
-            text="Ready — connect Meta Quest via USB",
+            text="Hi Sharmila, QA Tools ready — connect Meta Quest via USB",
             bg="#1f2937",
             fg="#93c5fd",
             font=("Segoe UI", 9),
@@ -603,7 +603,7 @@ class VRAutoTrimmerApp(_BASE_TK):
         y_sb.pack(side="right", fill="y")
         x_sb.pack(side="bottom", fill="x")
         self.qa_log_text.pack(side="left", fill="both", expand=True)
-        self._qa_append_log("QA Tools ready. Files save under: " + self._qa_today_dir())
+        self._qa_append_log("Hi Sharmila, QA Tools ready. Files save under: " + self._qa_today_dir())
 
     def _qa_today_dir(self) -> str:
         today_str = datetime.date.today().strftime("%Y-%m-%d")
