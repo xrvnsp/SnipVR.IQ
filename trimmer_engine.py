@@ -964,10 +964,11 @@ def pull_last_app_logs_adb(
     dest_dir: str,
     filter_keyword: str = "",
     progress_cb: Optional[Callable[[str], None]] = None,
-) -> Tuple[str, str, int]:
+) -> Tuple[str, str, int, str]:
     """
-    Dump the Quest's recent logcat buffer (last app run logs) and save to dest_dir.
-    Returns (saved_path, preview_text, total_lines).
+    Dump full logcat buffers (-b main -b system -b crash) from Meta Quest,
+    auto-detect the last run app's Package Name & PID, and save all logs for that app.
+    Returns (saved_path, preview_text, total_lines, detected_app_label).
     """
     import datetime
 
@@ -976,26 +977,100 @@ def pull_last_app_logs_adb(
     kwargs = _adb_run_kwargs()
 
     if progress_cb:
-        progress_cb("Pulling logcat buffer from Meta Quest...")
+        progress_cb("Pulling full logcat buffers (main, system, crash) from Quest...")
 
-    # Dump full ring buffer with timestamps
-    res = subprocess.run([adb, "logcat", "-d", "-v", "threadtime"], **kwargs, timeout=30)
+    res = subprocess.run(
+        [adb, "logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"],
+        **kwargs,
+        timeout=45,
+    )
     raw_log = res.stdout or ""
     all_lines = raw_log.splitlines()
 
+    # 1. Auto-detect last run non-system app package & PID from logcat
+    skip_prefixes = (
+        "com.oculus.",
+        "com.meta.",
+        "com.android.",
+        "android.",
+        "com.google.",
+        "com.qualcomm.",
+        "com.facebook.",
+    )
+    detected_pkg: Optional[str] = None
+    detected_pid: Optional[str] = None
+
+    pat_start = re.compile(r"Start proc\s+(\d+):([A-Za-z0-9_\.]+)/")
+    pat_focus = re.compile(r"pid:\s*(\d+).*?rootActivityPkg:\s*([A-Za-z0-9_\.]+)")
+
+    for ln in reversed(all_lines):
+        m = pat_start.search(ln)
+        if m:
+            pid_c, pkg_c = m.group(1), m.group(2)
+            if not pkg_c.startswith(skip_prefixes):
+                detected_pid, detected_pkg = pid_c, pkg_c
+                break
+        m2 = pat_focus.search(ln)
+        if m2:
+            pid_c, pkg_c = m2.group(1), m2.group(2)
+            if not pkg_c.startswith(skip_prefixes):
+                detected_pid, detected_pkg = pid_c, pkg_c
+                break
+
+    # If still running right now, also check live pidof in case it restarted
+    if detected_pkg:
+        try:
+            pid_res = subprocess.run([adb, "shell", "pidof", detected_pkg], **kwargs, timeout=8)
+            live_pids = [p.strip() for p in (pid_res.stdout or "").split() if p.strip().isdigit()]
+        except Exception:
+            live_pids = []
+    else:
+        live_pids = []
+
+    target_pids = set(live_pids)
+    if detected_pid:
+        target_pids.add(detected_pid)
+
+    # 2. Extract lines:
+    #    - If user typed a custom filter, match those tokens
+    #    - Otherwise (default), capture EVERY line belonging to the detected app's PID(s) + package mentions + crash lines
     kw = filter_keyword.strip()
     if kw:
         tokens = [t.strip().lower() for t in kw.split("|") if t.strip()]
-        filtered = [ln for ln in all_lines if any(tok in ln.lower() for tok in tokens)]
+        selected = [ln for ln in all_lines if any(tok in ln.lower() for tok in tokens)]
+        label = f"Filter: {kw}"
+    elif target_pids or detected_pkg:
+        selected = []
+        pkg_lower = (detected_pkg or "").lower()
+        for ln in all_lines:
+            parts = ln.split()
+            # threadtime format: MM-DD HH:MM:SS.mmm  PID  TID LEVEL TAG: msg
+            line_pid = parts[2] if len(parts) >= 5 else ""
+            if line_pid in target_pids:
+                selected.append(ln)
+            elif pkg_lower and pkg_lower in ln.lower():
+                selected.append(ln)
+            elif any(c in ln for c in ("FATAL EXCEPTION", "SIGSEGV", "SIGABRT", "ANR in ")):
+                selected.append(ln)
+        pid_str = ", ".join(sorted(target_pids)) if target_pids else "unknown"
+        label = f"{detected_pkg or 'App'} (PID {pid_str})"
     else:
-        filtered = all_lines
+        selected = all_lines
+        label = "Full Device Logcat"
 
     os.makedirs(dest_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    full_path = os.path.join(dest_dir, f"quest_app_log_{stamp}.txt")
-    with open(full_path, "w", encoding="utf-8", errors="replace") as f:
-        f.write("\n".join(filtered if filtered else all_lines))
+    safe_pkg = re.sub(r"[^A-Za-z0-9_.-]+", "_", detected_pkg or "quest_app")
+    app_log_path = os.path.join(dest_dir, f"{safe_pkg}_log_{stamp}.txt")
+    with open(app_log_path, "w", encoding="utf-8", errors="replace") as f:
+        f.write(f"# App: {label}\n# Extracted lines: {len(selected)} (from {len(all_lines)} total buffer lines)\n\n")
+        f.write("\n".join(selected if selected else all_lines))
 
-    display_lines = filtered[-250:] if filtered else all_lines[-250:]
+    # Also save full raw logcat buffer alongside so nothing is ever lost
+    raw_log_path = os.path.join(dest_dir, f"full_device_logcat_{stamp}.txt")
+    with open(raw_log_path, "w", encoding="utf-8", errors="replace") as f:
+        f.write("\n".join(all_lines))
+
+    display_lines = (selected if selected else all_lines)[-250:]
     preview = "\n".join(display_lines)
-    return full_path, preview, len(filtered)
+    return app_log_path, preview, len(selected), label

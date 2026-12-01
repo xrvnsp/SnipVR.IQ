@@ -556,13 +556,13 @@ class VRAutoTrimmerApp(_BASE_TK):
 
         tk.Label(
             flt_bar,
-            text="Log Filter (use | for multiple, leave blank for full logcat):",
+            text="Optional Filter (blank = AUTO full logs of last run app PID):",
             bg="#1f2937",
             fg="#e5e7eb",
             font=("Segoe UI", 9, "bold"),
         ).pack(side="left")
 
-        self.qa_log_filter_var = tk.StringVar(value="Unity|AndroidRuntime|FATAL|Exception")
+        self.qa_log_filter_var = tk.StringVar(value="")
         tk.Entry(
             flt_bar,
             textvariable=self.qa_log_filter_var,
@@ -693,21 +693,26 @@ class VRAutoTrimmerApp(_BASE_TK):
         dest = os.path.join(self._qa_today_dir(), "Logs")
         flt = self.qa_log_filter_var.get().strip()
         self.qa_status_lbl.config(text="Pulling last app run logs...", fg="#fcd34d")
-        self._qa_append_log(f"\n=== Pulling Last App Run Logs (filter: {flt or 'FULL LOGCAT'}) ===")
+        self._qa_append_log(f"\n=== Pulling Last App Run Logs ({flt or 'AUTO Last Run App PID'}) ===")
 
         def worker() -> None:
             try:
-                saved_path, preview, count = pull_last_app_logs_adb(
+                saved_path, preview, count, app_label = pull_last_app_logs_adb(
                     dest,
                     filter_keyword=flt,
                     progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
                 )
                 def done() -> None:
-                    self.qa_status_lbl.config(text=f"Saved {count:,} log lines", fg="#86efac")
+                    self.qa_status_lbl.config(text=f"Saved {count:,} lines ({app_label})", fg="#86efac")
+                    self._qa_append_log(f"Detected App: {app_label}")
                     self._qa_append_log(f"Saved {count:,} lines to: {saved_path}")
+                    self._qa_append_log("(Full device logcat backup also saved in the same Logs folder.)")
                     self._qa_append_log("--- Latest Log Tail ---")
                     self._qa_append_log(preview[-12000:] if preview else "(Log buffer was empty)")
-                    messagebox.showinfo("App Run Logs Saved", f"Saved {count:,} log line(s) to:\n{saved_path}")
+                    messagebox.showinfo(
+                        "App Run Logs Saved",
+                        f"Detected App: {app_label}\nSaved {count:,} log line(s) to:\n{saved_path}\n\n(A full device logcat backup was also saved in the same folder.)",
+                    )
                 self.after(0, done)
             except Exception as exc:
                 self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
