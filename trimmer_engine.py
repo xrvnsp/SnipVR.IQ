@@ -890,3 +890,112 @@ def pull_latest_screenshot_adb(
     if pull_res.returncode == 0 and os.path.isfile(local_path):
         return local_path
     return None
+
+
+def _ensure_quest_connected(adb: str) -> None:
+    kwargs = _adb_run_kwargs()
+    dev_res = subprocess.run([adb, "devices"], **kwargs, timeout=15)
+    lines = [l.strip() for l in (dev_res.stdout or "").splitlines()[1:] if l.strip()]
+    connected = [l for l in lines if l.endswith("\tdevice") or " device" in l]
+    if not connected:
+        raise RuntimeError(
+            "No authorized Meta Quest detected over USB.\n\n"
+            "1. Connect your Quest via USB cable.\n"
+            "2. Enable Developer Mode / USB Debugging and tap 'Allow' inside the headset."
+        )
+
+
+def pull_todays_quest_media_adb(
+    remote_dir: str,
+    extensions: Tuple[str, ...],
+    dest_dir: str,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> List[str]:
+    """
+    Pull all files in remote_dir matching today's date (either in filename YYYYMMDD or mtime YYYY-MM-DD).
+    """
+    import datetime
+
+    adb = ensure_adb(progress_cb=progress_cb)
+    _ensure_quest_connected(adb)
+    kwargs = _adb_run_kwargs()
+
+    today_iso = datetime.date.today().strftime("%Y-%m-%d")
+    today_compact = datetime.date.today().strftime("%Y%m%d")
+
+    # Query Quest for file listing with ISO dates (stat / ls -l)
+    cmd_ls = f"for f in {remote_dir}/*; do [ -f \"$f\" ] && stat -c '%y|%n' \"$f\"; done"
+    ls_res = subprocess.run([adb, "shell", cmd_ls], **kwargs, timeout=20)
+    raw_lines = [l.strip() for l in (ls_res.stdout or "").splitlines() if "|" in l]
+
+    matched_files: List[str] = []
+    if raw_lines:
+        for line in raw_lines:
+            date_part, full_path = line.split("|", 1)
+            fname = os.path.basename(full_path.strip())
+            if not fname.lower().endswith(extensions):
+                continue
+            if date_part.startswith(today_iso) or (today_compact in fname):
+                matched_files.append(fname)
+    else:
+        # Fallback to plain ls -1t + filename date match
+        fb = subprocess.run([adb, "shell", f"ls -1t {remote_dir}"], **kwargs, timeout=15)
+        for line in (fb.stdout or "").splitlines():
+            fname = line.strip()
+            if fname.lower().endswith(extensions) and (today_compact in fname):
+                matched_files.append(fname)
+
+    if not matched_files:
+        return []
+
+    os.makedirs(dest_dir, exist_ok=True)
+    pulled: List[str] = []
+    for idx, fname in enumerate(matched_files, start=1):
+        local_path = os.path.join(dest_dir, fname)
+        if progress_cb:
+            progress_cb(f"Pulling ({idx}/{len(matched_files)}): {fname}...")
+        res = subprocess.run([adb, "pull", f"{remote_dir}/{fname}", local_path], **kwargs, timeout=180)
+        if res.returncode == 0 and os.path.isfile(local_path):
+            pulled.append(local_path)
+    return pulled
+
+
+def pull_last_app_logs_adb(
+    dest_dir: str,
+    filter_keyword: str = "",
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> Tuple[str, str, int]:
+    """
+    Dump the Quest's recent logcat buffer (last app run logs) and save to dest_dir.
+    Returns (saved_path, preview_text, total_lines).
+    """
+    import datetime
+
+    adb = ensure_adb(progress_cb=progress_cb)
+    _ensure_quest_connected(adb)
+    kwargs = _adb_run_kwargs()
+
+    if progress_cb:
+        progress_cb("Pulling logcat buffer from Meta Quest...")
+
+    # Dump full ring buffer with timestamps
+    res = subprocess.run([adb, "logcat", "-d", "-v", "threadtime"], **kwargs, timeout=30)
+    raw_log = res.stdout or ""
+    all_lines = raw_log.splitlines()
+
+    kw = filter_keyword.strip()
+    if kw:
+        tokens = [t.strip().lower() for t in kw.split("|") if t.strip()]
+        filtered = [ln for ln in all_lines if any(tok in ln.lower() for tok in tokens)]
+    else:
+        filtered = all_lines
+
+    os.makedirs(dest_dir, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    full_path = os.path.join(dest_dir, f"quest_app_log_{stamp}.txt")
+    with open(full_path, "w", encoding="utf-8", errors="replace") as f:
+        f.write("\n".join(filtered if filtered else all_lines))
+
+    display_lines = filtered[-250:] if filtered else all_lines[-250:]
+    preview = "\n".join(display_lines)
+    return full_path, preview, len(filtered)

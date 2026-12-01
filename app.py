@@ -1,5 +1,6 @@
 import ctypes
 import atexit
+import datetime
 import io
 import os
 import shutil
@@ -34,8 +35,10 @@ from trimmer_engine import (
     get_video_info,
     list_quest_videos_adb,
     pull_from_quest_adb,
+    pull_last_app_logs_adb,
     pull_latest_screenshot_adb,
     pull_quest_files_adb,
+    pull_todays_quest_media_adb,
     trim_video_ffmpeg,
 )
 
@@ -254,11 +257,14 @@ class VRAutoTrimmerApp(_BASE_TK):
         self.notebook.pack(fill="both", expand=True, padx=12, pady=10)
 
         self.trim_tab = tk.Frame(self.notebook, bg="#111827")
+        self.qa_tab = tk.Frame(self.notebook, bg="#111827")
         self.train_tab = tk.Frame(self.notebook, bg="#111827")
         self.notebook.add(self.trim_tab, text="  Trim & Export  ")
+        self.notebook.add(self.qa_tab, text="  QA  ")
         self.notebook.add(self.train_tab, text="  Train Model  ")
 
         self._build_trim_tab()
+        self._build_qa_tab()
         self._build_train_tab()
 
         self.status_var = tk.StringVar(value="Drag & drop videos/folders anywhere, pull from Quest USB, or click + Add Video(s).")
@@ -484,6 +490,231 @@ class VRAutoTrimmerApp(_BASE_TK):
         self.adj_end_var = tk.StringVar()
         tk.Entry(adj_frame, textvariable=self.adj_end_var, width=7, bg="#374151", fg="#ffffff", relief="flat").grid(row=0, column=3, padx=3)
         tk.Button(adj_frame, text="Set", command=self._apply_manual_override, bg="#374151", fg="#ffffff", relief="flat", padx=8, pady=2).grid(row=0, column=4, padx=(4, 0))
+
+    # ------------------------------------------------------------------
+    # TAB: QA (QUEST TODAY'S SCREENSHOTS, VIDEOS & APP RUN LOGS)
+    # ------------------------------------------------------------------
+    def _build_qa_tab(self) -> None:
+        top = tk.Frame(self.qa_tab, bg="#111827")
+        top.pack(fill="x", pady=(10, 10))
+
+        tk.Button(
+            top,
+            text="Pull Today's Screenshots",
+            command=self._qa_pull_todays_screenshots_async,
+            bg="#0284c7",
+            fg="#ffffff",
+            relief="flat",
+            padx=16,
+            pady=9,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 8))
+
+        tk.Button(
+            top,
+            text="Pull Today's Videos",
+            command=self._qa_pull_todays_videos_async,
+            bg="#7c3aed",
+            fg="#ffffff",
+            relief="flat",
+            padx=16,
+            pady=9,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 8))
+
+        tk.Button(
+            top,
+            text="Pull Last App Run Logs",
+            command=self._qa_pull_app_logs_async,
+            bg="#059669",
+            fg="#ffffff",
+            relief="flat",
+            padx=16,
+            pady=9,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 12))
+
+        tk.Button(
+            top,
+            text="Open QA Folder",
+            command=self._open_qa_dir,
+            bg="#374151",
+            fg="#f9fafb",
+            relief="flat",
+            padx=12,
+            pady=9,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side="right")
+
+        # Filter bar for App Run Logs
+        flt_bar = tk.Frame(self.qa_tab, bg="#1f2937", padx=10, pady=8)
+        flt_bar.pack(fill="x", pady=(0, 10))
+
+        tk.Label(
+            flt_bar,
+            text="Log Filter (use | for multiple, leave blank for full logcat):",
+            bg="#1f2937",
+            fg="#e5e7eb",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+
+        self.qa_log_filter_var = tk.StringVar(value="Unity|AndroidRuntime|FATAL|Exception")
+        tk.Entry(
+            flt_bar,
+            textvariable=self.qa_log_filter_var,
+            width=42,
+            bg="#0f172a",
+            fg="#f8fafc",
+            insertbackground="#ffffff",
+            relief="flat",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(8, 12), ipady=3)
+
+        self.qa_status_lbl = tk.Label(
+            flt_bar,
+            text="Ready — connect Meta Quest via USB",
+            bg="#1f2937",
+            fg="#93c5fd",
+            font=("Segoe UI", 9),
+        )
+        self.qa_status_lbl.pack(side="right")
+
+        # Output / Log Viewer
+        log_frame = tk.Frame(self.qa_tab, bg="#0f172a", highlightbackground="#334155", highlightthickness=1)
+        log_frame.pack(fill="both", expand=True)
+
+        self.qa_log_text = tk.Text(
+            log_frame,
+            bg="#0b1120",
+            fg="#cbd5e1",
+            font=("Consolas", 9),
+            relief="flat",
+            wrap="none",
+            padx=10,
+            pady=8,
+        )
+        y_sb = ttk.Scrollbar(log_frame, orient="vertical", command=self.qa_log_text.yview)
+        x_sb = ttk.Scrollbar(log_frame, orient="horizontal", command=self.qa_log_text.xview)
+        self.qa_log_text.configure(yscrollcommand=y_sb.set, xscrollcommand=x_sb.set)
+        y_sb.pack(side="right", fill="y")
+        x_sb.pack(side="bottom", fill="x")
+        self.qa_log_text.pack(side="left", fill="both", expand=True)
+        self._qa_append_log("QA Tools ready. Files save under: " + self._qa_today_dir())
+
+    def _qa_today_dir(self) -> str:
+        today_str = datetime.date.today().strftime("%Y-%m-%d")
+        return os.path.join(self.output_dir, "QA", today_str)
+
+    def _open_qa_dir(self) -> None:
+        d = self._qa_today_dir()
+        os.makedirs(d, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(d)
+
+    def _qa_append_log(self, msg: str) -> None:
+        self.qa_log_text.insert("end", msg + "\n")
+        self.qa_log_text.see("end")
+
+    def _qa_pull_todays_screenshots_async(self) -> None:
+        dest = os.path.join(self._qa_today_dir(), "Screenshots")
+        self.qa_status_lbl.config(text="Pulling today's screenshots...", fg="#fcd34d")
+        self._qa_append_log("\n=== Pulling Today's Screenshots (/sdcard/Oculus/Screenshots) ===")
+
+        def worker() -> None:
+            try:
+                pulled = pull_todays_quest_media_adb(
+                    "/sdcard/Oculus/Screenshots",
+                    (".jpg", ".jpeg", ".png"),
+                    dest,
+                    progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
+                )
+                def done() -> None:
+                    if pulled:
+                        self.qa_status_lbl.config(text=f"Pulled {len(pulled)} screenshot(s)", fg="#86efac")
+                        for fp in pulled:
+                            self._qa_append_log(f"  ✓ {os.path.basename(fp)}")
+                        self._qa_append_log(f"Saved to: {dest}")
+                        messagebox.showinfo("QA Screenshots Pulled", f"Pulled {len(pulled)} screenshot(s) from today to:\n{dest}")
+                    else:
+                        self.qa_status_lbl.config(text="No screenshots found for today", fg="#94a3b8")
+                        self._qa_append_log("  No screenshots from today found on Quest.")
+                        messagebox.showinfo("QA Screenshots", "No screenshots from today were found in /sdcard/Oculus/Screenshots.")
+                self.after(0, done)
+            except Exception as exc:
+                self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
+                self.after(0, lambda e=exc: self._qa_append_log(f"  Error: {e}"))
+                self.after(0, lambda e=exc: messagebox.showwarning("QA Screenshots Error", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _qa_pull_todays_videos_async(self) -> None:
+        dest = os.path.join(self._qa_today_dir(), "Videos")
+        self.qa_status_lbl.config(text="Pulling today's videos...", fg="#fcd34d")
+        self._qa_append_log("\n=== Pulling Today's Videos (/sdcard/Oculus/VideoShots) ===")
+
+        def worker() -> None:
+            try:
+                pulled = pull_todays_quest_media_adb(
+                    "/sdcard/Oculus/VideoShots",
+                    (".mp4",),
+                    dest,
+                    progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
+                )
+                def done() -> None:
+                    if pulled:
+                        self.qa_status_lbl.config(text=f"Pulled {len(pulled)} video(s)", fg="#86efac")
+                        for fp in pulled:
+                            self._qa_append_log(f"  ✓ {os.path.basename(fp)}")
+                        self._qa_append_log(f"Saved to: {dest}")
+                        load_now = messagebox.askyesno(
+                            "QA Videos Pulled",
+                            f"Pulled {len(pulled)} video(s) from today to:\n{dest}\n\nLoad them into Trim & Export now?",
+                        )
+                        if load_now:
+                            self.notebook.select(self.trim_tab)
+                            self._enqueue_video_paths(pulled)
+                    else:
+                        self.qa_status_lbl.config(text="No videos found for today", fg="#94a3b8")
+                        self._qa_append_log("  No videos from today found on Quest.")
+                        messagebox.showinfo("QA Videos", "No videos from today were found in /sdcard/Oculus/VideoShots.")
+                self.after(0, done)
+            except Exception as exc:
+                self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
+                self.after(0, lambda e=exc: self._qa_append_log(f"  Error: {e}"))
+                self.after(0, lambda e=exc: messagebox.showwarning("QA Videos Error", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _qa_pull_app_logs_async(self) -> None:
+        dest = os.path.join(self._qa_today_dir(), "Logs")
+        flt = self.qa_log_filter_var.get().strip()
+        self.qa_status_lbl.config(text="Pulling last app run logs...", fg="#fcd34d")
+        self._qa_append_log(f"\n=== Pulling Last App Run Logs (filter: {flt or 'FULL LOGCAT'}) ===")
+
+        def worker() -> None:
+            try:
+                saved_path, preview, count = pull_last_app_logs_adb(
+                    dest,
+                    filter_keyword=flt,
+                    progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
+                )
+                def done() -> None:
+                    self.qa_status_lbl.config(text=f"Saved {count:,} log lines", fg="#86efac")
+                    self._qa_append_log(f"Saved {count:,} lines to: {saved_path}")
+                    self._qa_append_log("--- Latest Log Tail ---")
+                    self._qa_append_log(preview[-12000:] if preview else "(Log buffer was empty)")
+                    messagebox.showinfo("App Run Logs Saved", f"Saved {count:,} log line(s) to:\n{saved_path}")
+                self.after(0, done)
+            except Exception as exc:
+                self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
+                self.after(0, lambda e=exc: self._qa_append_log(f"  Error: {e}"))
+                self.after(0, lambda e=exc: messagebox.showwarning("QA Logs Error", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # ------------------------------------------------------------------
     # TAB 2: TRAIN MODEL
