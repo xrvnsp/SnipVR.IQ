@@ -594,14 +594,11 @@ def check_audio_status(
     Returns (has_audio_issue, status_label, mean_volume_db).
     """
     exe = find_ffmpeg(ffmpeg_bin)
-    sample_dur = 30.0
+    # Scan the ENTIRE kept clip (audio-only -vn volumedetect is super fast) so quiet login/activation intros never cause false MUTED warnings
+    cmd = [exe, "-ss", f"{max(0.0, start_sec):.3f}"]
     if end_sec is not None and end_sec > start_sec:
-        sample_dur = min(30.0, max(1.0, end_sec - start_sec))
-
-    cmd = [
-        exe,
-        "-ss", f"{max(0.0, start_sec):.3f}",
-        "-t", f"{sample_dur:.3f}",
+        cmd += ["-t", f"{max(1.0, end_sec - start_sec):.3f}"]
+    cmd += [
         "-i", video_path,
         "-af", "volumedetect",
         "-vn",
@@ -634,7 +631,7 @@ def check_audio_status(
     mean_db = float(m_mean.group(1)) if m_mean else -91.0
     max_db = float(m_max.group(1)) if m_max else -91.0
 
-    if max_db <= -45.0 or mean_db <= -45.0:
+    if max_db <= -35.0 or (mean_db <= -48.0 and max_db <= -25.0):
         return True, "⚠ MUTED", round(mean_db, 1)
     return False, "OK", round(mean_db, 1)
 
@@ -1115,3 +1112,246 @@ def pull_last_app_logs_adb(
     if pulled_persistent:
         label = f"{label} + persistent log ({os.path.basename(pulled_persistent)})"
     return app_log_path, preview, len(selected), label
+
+
+def _parse_logcat_ts_seconds(line: str) -> Optional[Tuple[str, float]]:
+    """Parse 'MM-DD HH:MM:SS.mmm' from a threadtime logcat line -> ('MM-DD HH:MM:SS', seconds_of_day)."""
+    m = re.match(r"^(\d{2}-\d{2}\s+(\d{2}):(\d{2}):(\d{2}))\.(\d{3})", line)
+    if not m:
+        return None
+    ts_str = m.group(1)
+    sec = int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4)) + int(m.group(5)) / 1000.0
+    return ts_str, sec
+
+
+def _fmt_dur_hms(sec: float) -> str:
+    s = max(0, int(round(sec)))
+    h, rem = divmod(s, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}h {m:02d}m {s:02d}s"
+    if m > 0:
+        return f"{m}m {s:02d}s"
+    return f"{s}s"
+
+
+def parse_app_sessions_from_logcat(
+    all_lines: List[str],
+    include_system: bool = False,
+) -> List[dict]:
+    """
+    Segment Quest logcat lines into distinct per-app run sessions (e.g., App A 10:00-11:00,
+    App B 11:00-12:00, App A 14:00-15:00). Each session includes both the app's own PID/Unity
+    logs AND Horizon OS system events occurring during that exact time window.
+    """
+    skip_prefixes = (
+        "com.oculus.",
+        "com.meta.",
+        "com.android.",
+        "android.",
+        "com.google.",
+        "com.qualcomm.",
+        "com.facebook.",
+        "com.horizon.",
+    )
+
+    pat_start = re.compile(r"Start proc\s+(\d+):([A-Za-z0-9_\.]+)/")
+    pat_focus = re.compile(r"pid:\s*(\d+).*?rootActivityPkg:\s*([A-Za-z0-9_\.]+)")
+    pat_kill = re.compile(r"(?:Killing|Got obituary of|Force stopping)\s+(?:(\d+):)?([A-Za-z0-9_\.]+)")
+    pat_gone = re.compile(r"onActivitiesGone:.*?for\s+([A-Za-z0-9_\.]+)")
+
+    # Build raw session spans: list of {package, pid, start_idx, end_idx, start_ts, end_ts, start_sec, end_sec}
+    sessions: List[dict] = []
+    active: Optional[dict] = None
+
+    def is_allowed(pkg: str) -> bool:
+        if include_system:
+            return True
+        return not pkg.startswith(skip_prefixes)
+
+    for idx, ln in enumerate(all_lines):
+        parsed_ts = _parse_logcat_ts_seconds(ln)
+        ts_str = parsed_ts[0] if parsed_ts else ""
+        ts_sec = parsed_ts[1] if parsed_ts else -1.0
+
+        # 1. Check process start
+        m_start = pat_start.search(ln)
+        if m_start:
+            pid_c, pkg_c = m_start.group(1), m_start.group(2)
+            if is_allowed(pkg_c):
+                if active is not None:
+                    active["end_idx"] = max(active["end_idx"], idx - 1)
+                    if not active["end_ts"] and ts_str:
+                        active["end_ts"], active["end_sec"] = ts_str, ts_sec
+                    sessions.append(active)
+                active = {
+                    "package": pkg_c,
+                    "pid": pid_c,
+                    "start_idx": idx,
+                    "end_idx": idx,
+                    "start_ts": ts_str,
+                    "end_ts": ts_str,
+                    "start_sec": ts_sec,
+                    "end_sec": ts_sec,
+                }
+                continue
+
+        # 2. Check focused window change (also splits repeated sessions if >180s gap or different app/pid)
+        m_foc = pat_focus.search(ln)
+        if m_foc:
+            pid_c, pkg_c = m_foc.group(1), m_foc.group(2)
+            if is_allowed(pkg_c):
+                need_new = (
+                    active is None
+                    or active["package"] != pkg_c
+                    or (active["pid"] != pid_c)
+                    or (ts_sec >= 0 and active["end_sec"] >= 0 and (ts_sec - active["end_sec"]) > 180.0)
+                )
+                if need_new:
+                    if active is not None:
+                        sessions.append(active)
+                    active = {
+                        "package": pkg_c,
+                        "pid": pid_c,
+                        "start_idx": idx,
+                        "end_idx": idx,
+                        "start_ts": ts_str,
+                        "end_ts": ts_str,
+                        "start_sec": ts_sec,
+                        "end_sec": ts_sec,
+                    }
+                else:
+                    active["end_idx"] = idx
+                    if ts_str:
+                        active["end_ts"], active["end_sec"] = ts_str, ts_sec
+                continue
+
+        # 3. Extend active session when matching PID or package appears
+        if active is not None:
+            parts = ln.split()
+            line_pid = parts[2] if len(parts) >= 5 else ""
+            if line_pid == active["pid"] or active["package"] in ln:
+                # If same PID resumes from sleep/background after >5 min idle gap, start a new session span
+                is_resume = ("setVisibility=true" in ln) or ("resumeTopActivity" in ln) or ("onImmersiveActivityAppeared" in ln)
+                if is_resume and ts_sec >= 0 and active["end_sec"] >= 0 and (ts_sec - active["end_sec"]) > 300.0:
+                    sessions.append(active)
+                    active = {
+                        "package": active["package"],
+                        "pid": active["pid"],
+                        "start_idx": idx,
+                        "end_idx": idx,
+                        "start_ts": ts_str,
+                        "end_ts": ts_str,
+                        "start_sec": ts_sec,
+                        "end_sec": ts_sec,
+                    }
+                else:
+                    active["end_idx"] = idx
+                    if ts_str:
+                        active["end_ts"], active["end_sec"] = ts_str, ts_sec
+
+            # 4. Check explicit app kill / exit
+            m_kill = pat_kill.search(ln)
+            m_gone = pat_gone.search(ln)
+            if (m_kill and m_kill.group(2) == active["package"]) or (m_gone and m_gone.group(1) == active["package"]):
+                active["end_idx"] = idx
+                if ts_str:
+                    active["end_ts"], active["end_sec"] = ts_str, ts_sec
+                sessions.append(active)
+                active = None
+
+    if active is not None:
+        sessions.append(active)
+
+    # Populate each session with BOTH app/Unity/PID lines AND Horizon OS system events in [start_idx..end_idx]
+    sys_tags = (
+        "Unity",
+        "AndroidRuntime",
+        "DEBUG",
+        "ActivityManager",
+        "ActivityTaskManager",
+        "VolumetricContentMonitor",
+        "WindowManager",
+        "lmkd",
+        "Thermal",
+        "FATAL EXCEPTION",
+        "Fatal signal",
+        "ANR in ",
+    )
+
+    results: List[dict] = []
+    for s in sessions:
+        pkg = s["package"]
+        pid = s["pid"]
+        pkg_low = pkg.lower()
+        # Include small +/- 5 line margin around start/end for launch/teardown context
+        lo = max(0, s["start_idx"] - 1)
+        hi = min(len(all_lines) - 1, s["end_idx"] + 1)
+        sess_lines: List[str] = []
+        err_cnt = 0
+        for ln in all_lines[lo : hi + 1]:
+            if "MessageExecutionMonitor" in ln:
+                continue
+            parts = ln.split()
+            line_pid = parts[2] if len(parts) >= 5 else ""
+            level = parts[4] if len(parts) >= 5 else ""
+            if line_pid == pid or pkg_low in ln.lower() or any(t in ln for t in sys_tags):
+                sess_lines.append(ln)
+                if level in ("E", "F") or "FATAL" in ln or "Exception" in ln:
+                    err_cnt += 1
+
+        dur_sec = 0.0
+        if s["start_sec"] >= 0 and s["end_sec"] >= 0:
+            dur_sec = s["end_sec"] - s["start_sec"]
+            if dur_sec < 0:
+                dur_sec += 86400.0  # midnight wrap
+
+        results.append(
+            {
+                "package": pkg,
+                "pid": pid,
+                "start_ts": s["start_ts"] or "Unknown",
+                "end_ts": s["end_ts"] or "Unknown",
+                "duration_str": _fmt_dur_hms(dur_sec),
+                "line_count": len(sess_lines),
+                "error_count": err_cnt,
+                "is_skillveri": "skillveri" in pkg_low,
+                "lines": sess_lines,
+            }
+        )
+
+    # Newest sessions first
+    results.reverse()
+    return results
+
+
+def scan_quest_app_sessions_adb(
+    include_system: bool = False,
+    progress_cb: Optional[Callable[[str], None]] = None,
+) -> Tuple[List[dict], List[str]]:
+    """
+    Pull full logcat buffers from USB-connected Meta Quest and segment into per-app run sessions.
+    Returns (sessions_list, all_raw_lines).
+    """
+    adb = ensure_adb(progress_cb=progress_cb)
+    _ensure_quest_connected(adb)
+    kwargs = _adb_run_kwargs()
+
+    if progress_cb:
+        progress_cb("Reading Quest logcat buffers & detecting app sessions...")
+
+    res = subprocess.run(
+        [adb, "logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"],
+        **kwargs,
+        timeout=45,
+    )
+    all_lines = (res.stdout or "").splitlines()
+
+    # Best-effort: bump Quest ring buffer to 16M so future sessions stay in memory longer
+    try:
+        subprocess.run([adb, "logcat", "-G", "16M"], **kwargs, timeout=5)
+    except Exception:
+        pass
+
+    sessions = parse_app_sessions_from_logcat(all_lines, include_system=include_system)
+    return sessions, all_lines

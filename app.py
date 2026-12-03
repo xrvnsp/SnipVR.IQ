@@ -38,7 +38,9 @@ from trimmer_engine import (
     pull_last_app_logs_adb,
     pull_latest_screenshot_adb,
     pull_quest_files_adb,
+    parse_app_sessions_from_logcat,
     pull_todays_quest_media_adb,
+    scan_quest_app_sessions_adb,
     trim_video_ffmpeg,
 )
 
@@ -174,6 +176,8 @@ class VRAutoTrimmerApp(_BASE_TK):
         self.watch_folder: Optional[str] = None
         self._watch_seen_sizes: Dict[str, int] = {}
         self._watch_queued: set = set()
+        self._qa_sessions: List[dict] = []
+        self._qa_all_raw_lines: List[str] = []
         self._quest_temp_dir: str = tempfile.mkdtemp(prefix="snipvr_quest_")
         atexit.register(shutil.rmtree, self._quest_temp_dir, True)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -496,7 +500,7 @@ class VRAutoTrimmerApp(_BASE_TK):
     # ------------------------------------------------------------------
     def _build_qa_tab(self) -> None:
         top = tk.Frame(self.qa_tab, bg="#111827")
-        top.pack(fill="x", pady=(10, 10))
+        top.pack(fill="x", pady=(10, 8))
 
         tk.Button(
             top,
@@ -505,8 +509,8 @@ class VRAutoTrimmerApp(_BASE_TK):
             bg="#0284c7",
             fg="#ffffff",
             relief="flat",
-            padx=16,
-            pady=9,
+            padx=14,
+            pady=8,
             font=("Segoe UI", 10, "bold"),
             cursor="hand2",
         ).pack(side="left", padx=(0, 8))
@@ -518,8 +522,8 @@ class VRAutoTrimmerApp(_BASE_TK):
             bg="#7c3aed",
             fg="#ffffff",
             relief="flat",
-            padx=16,
-            pady=9,
+            padx=14,
+            pady=8,
             font=("Segoe UI", 10, "bold"),
             cursor="hand2",
         ).pack(side="left", padx=(0, 8))
@@ -527,15 +531,15 @@ class VRAutoTrimmerApp(_BASE_TK):
         tk.Button(
             top,
             text="Pull Last App Run Logs",
-            command=self._qa_pull_app_logs_async,
+            command=self._qa_scan_app_sessions_async,
             bg="#059669",
             fg="#ffffff",
             relief="flat",
-            padx=16,
-            pady=9,
+            padx=14,
+            pady=8,
             font=("Segoe UI", 10, "bold"),
             cursor="hand2",
-        ).pack(side="left", padx=(0, 12))
+        ).pack(side="left", padx=(0, 10))
 
         tk.Button(
             top,
@@ -545,43 +549,97 @@ class VRAutoTrimmerApp(_BASE_TK):
             fg="#f9fafb",
             relief="flat",
             padx=12,
-            pady=9,
+            pady=8,
             font=("Segoe UI", 9, "bold"),
             cursor="hand2",
         ).pack(side="right")
 
-        # Filter bar for App Run Logs
-        flt_bar = tk.Frame(self.qa_tab, bg="#1f2937", padx=10, pady=8)
-        flt_bar.pack(fill="x", pady=(0, 10))
+        # Session Controls Bar
+        ctrl_bar = tk.Frame(self.qa_tab, bg="#1f2937", padx=10, pady=7)
+        ctrl_bar.pack(fill="x", pady=(0, 8))
 
-        tk.Label(
-            flt_bar,
-            text="Optional Filter (blank = AUTO full logs of last run app PID):",
+        self.qa_show_sys_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            ctrl_bar,
+            text="Show system apps",
+            variable=self.qa_show_sys_var,
+            command=self._qa_reparse_sessions,
             bg="#1f2937",
             fg="#e5e7eb",
-            font=("Segoe UI", 9, "bold"),
-        ).pack(side="left")
-
-        self.qa_log_filter_var = tk.StringVar(value="")
-        tk.Entry(
-            flt_bar,
-            textvariable=self.qa_log_filter_var,
-            width=42,
-            bg="#0f172a",
-            fg="#f8fafc",
-            insertbackground="#ffffff",
-            relief="flat",
+            selectcolor="#0f172a",
+            activebackground="#1f2937",
+            activeforeground="#ffffff",
             font=("Segoe UI", 9),
-        ).pack(side="left", padx=(8, 12), ipady=3)
+        ).pack(side="left", padx=(0, 12))
+
+        tk.Button(
+            ctrl_bar,
+            text="Save Selected Session Log",
+            command=self._qa_save_selected_session,
+            bg="#2563eb",
+            fg="#ffffff",
+            relief="flat",
+            padx=12,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            ctrl_bar,
+            text="Save Full Device Log",
+            command=self._qa_save_full_log,
+            bg="#374151",
+            fg="#f9fafb",
+            relief="flat",
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 12))
 
         self.qa_status_lbl = tk.Label(
-            flt_bar,
+            ctrl_bar,
             text="Hi Sharmila, QA Tools ready — connect Meta Quest via USB",
             bg="#1f2937",
             fg="#93c5fd",
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 9, "bold"),
         )
         self.qa_status_lbl.pack(side="right")
+
+        # Split pane: Top = App Sessions Table, Bottom = Live Session Log Viewer
+        sess_frame = tk.Frame(self.qa_tab, bg="#111827")
+        sess_frame.pack(fill="x", pady=(0, 8))
+
+        tk.Label(
+            sess_frame,
+            text="App Run Sessions (select an app & time duration to inspect or save its logs):",
+            bg="#111827",
+            fg="#cbd5e1",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w", pady=(0, 4))
+
+        s_cols = ("pkg", "start", "end", "dur", "pid", "lines", "errs")
+        self.qa_sess_tree = ttk.Treeview(sess_frame, columns=s_cols, show="headings", height=6, selectmode="browse")
+        self.qa_sess_tree.heading("pkg", text="App Package")
+        self.qa_sess_tree.heading("start", text="Start Time")
+        self.qa_sess_tree.heading("end", text="End Time")
+        self.qa_sess_tree.heading("dur", text="Duration")
+        self.qa_sess_tree.heading("pid", text="PID")
+        self.qa_sess_tree.heading("lines", text="Lines")
+        self.qa_sess_tree.heading("errs", text="Errors")
+
+        self.qa_sess_tree.column("pkg", width=260, stretch=True)
+        self.qa_sess_tree.column("start", width=130, anchor="center", stretch=False)
+        self.qa_sess_tree.column("end", width=130, anchor="center", stretch=False)
+        self.qa_sess_tree.column("dur", width=85, anchor="center", stretch=False)
+        self.qa_sess_tree.column("pid", width=70, anchor="center", stretch=False)
+        self.qa_sess_tree.column("lines", width=70, anchor="center", stretch=False)
+        self.qa_sess_tree.column("errs", width=70, anchor="center", stretch=False)
+        self.qa_sess_tree.tag_configure("skillveri_app", foreground="#86efac")
+        self.qa_sess_tree.tag_configure("err_sess", foreground="#fca5a5")
+        self.qa_sess_tree.pack(fill="x")
+        self.qa_sess_tree.bind("<<TreeviewSelect>>", self._qa_on_select_session)
 
         # Output / Log Viewer
         log_frame = tk.Frame(self.qa_tab, bg="#0f172a", highlightbackground="#334155", highlightthickness=1)
@@ -618,6 +676,132 @@ class VRAutoTrimmerApp(_BASE_TK):
     def _qa_append_log(self, msg: str) -> None:
         self.qa_log_text.insert("end", msg + "\n")
         self.qa_log_text.see("end")
+
+    def _qa_populate_sessions_table(self) -> None:
+        for item in self.qa_sess_tree.get_children():
+            self.qa_sess_tree.delete(item)
+        for idx, s in enumerate(self._qa_sessions):
+            tag = "err_sess" if s["error_count"] > 0 else ("skillveri_app" if s["is_skillveri"] else "")
+            tags = (tag,) if tag else ()
+            self.qa_sess_tree.insert(
+                "",
+                "end",
+                iid=str(idx),
+                values=(
+                    s["package"],
+                    s["start_ts"],
+                    s["end_ts"],
+                    s["duration_str"],
+                    s["pid"],
+                    s["line_count"],
+                    s["error_count"],
+                ),
+                tags=tags,
+            )
+        if self._qa_sessions:
+            self.qa_sess_tree.selection_set("0")
+            self.qa_sess_tree.focus("0")
+            self._qa_on_select_session()
+
+    def _qa_reparse_sessions(self) -> None:
+        if not self._qa_all_raw_lines:
+            return
+        self._qa_sessions = parse_app_sessions_from_logcat(
+            self._qa_all_raw_lines,
+            include_system=bool(self.qa_show_sys_var.get()),
+        )
+        self._qa_populate_sessions_table()
+        self.qa_status_lbl.config(text=f"Found {len(self._qa_sessions)} app session(s)", fg="#86efac")
+
+    def _qa_on_select_session(self, _event=None) -> None:
+        sel = self.qa_sess_tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if idx < 0 or idx >= len(self._qa_sessions):
+            return
+        s = self._qa_sessions[idx]
+        self.qa_log_text.delete("1.0", "end")
+        header = (
+            f"=== {s['package']} (PID {s['pid']}) | {s['start_ts']} -> {s['end_ts']} ({s['duration_str']}) "
+            f"| {s['line_count']} lines | {s['error_count']} errors ===\n\n"
+        )
+        self.qa_log_text.insert("end", header + "\n".join(s["lines"][-400:]))
+        self.qa_log_text.see("end")
+
+    def _qa_scan_app_sessions_async(self) -> None:
+        include_sys = bool(self.qa_show_sys_var.get())
+        self.qa_status_lbl.config(text="Scanning Quest logcat for app sessions...", fg="#fcd34d")
+
+        def worker() -> None:
+            try:
+                sessions, raw_lines = scan_quest_app_sessions_adb(
+                    include_system=include_sys,
+                    progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
+                )
+                def done() -> None:
+                    self._qa_all_raw_lines = raw_lines
+                    self._qa_sessions = sessions
+                    self._qa_populate_sessions_table()
+                    if sessions:
+                        self.qa_status_lbl.config(
+                            text=f"Found {len(sessions)} app session(s) from {len(raw_lines):,} buffer lines — select any row to save",
+                            fg="#86efac",
+                        )
+                    else:
+                        self.qa_status_lbl.config(text="No app sessions detected (try checking 'Show system apps')", fg="#fcd34d")
+                        self.qa_log_text.delete("1.0", "end")
+                        self._qa_append_log(f"Scanned {len(raw_lines):,} buffer lines — no non-system app sessions found. Toggle 'Show system apps' or click 'Save Full Device Log'.")
+                self.after(0, done)
+            except Exception as exc:
+                self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
+                self.after(0, lambda e=exc: messagebox.showwarning("QA Logs Error", str(e)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _qa_save_selected_session(self) -> None:
+        sel = self.qa_sess_tree.selection()
+        if not sel:
+            messagebox.showinfo("Select a Session", "Click 'Pull Last App Run Logs' first, then select an app session from the list.")
+            return
+        idx = int(sel[0])
+        s = self._qa_sessions[idx]
+        dest = os.path.join(self._qa_today_dir(), "Logs")
+        os.makedirs(dest, exist_ok=True)
+        safe_pkg = "".join(c if c.isalnum() or c in "._-" else "_" for c in s["package"])
+        safe_ts = "".join(c if c.isalnum() else "_" for c in s["start_ts"]).strip("_")
+        default_name = f"{safe_pkg}_{safe_ts}_PID{s['pid']}.txt"
+        out_path = filedialog.asksaveasfilename(
+            title="Save App Session Log As",
+            initialdir=dest,
+            initialfile=default_name,
+            defaultextension=".txt",
+            filetypes=[("Text Log", "*.txt"), ("Log File", "*.log"), ("All files", "*.*")],
+        )
+        if not out_path:
+            return
+        with open(out_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(
+                f"# App: {s['package']} (PID {s['pid']})\n"
+                f"# Session: {s['start_ts']} -> {s['end_ts']} ({s['duration_str']})\n"
+                f"# Lines: {s['line_count']} | Errors: {s['error_count']}\n\n"
+            )
+            f.write("\n".join(s["lines"]))
+        self.qa_status_lbl.config(text=f"Saved session log: {os.path.basename(out_path)}", fg="#86efac")
+        messagebox.showinfo("Session Log Saved", f"Saved {s['line_count']:,} line(s) for {s['package']} ({s['start_ts']} → {s['end_ts']}) to:\n{out_path}")
+
+    def _qa_save_full_log(self) -> None:
+        if not self._qa_all_raw_lines:
+            messagebox.showinfo("No Log Loaded", "Click 'Pull Last App Run Logs' first to read Quest's logcat buffer.")
+            return
+        dest = os.path.join(self._qa_today_dir(), "Logs")
+        os.makedirs(dest, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = os.path.join(dest, f"full_device_logcat_{stamp}.txt")
+        with open(out_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write("\n".join(self._qa_all_raw_lines))
+        self.qa_status_lbl.config(text=f"Saved full device log ({len(self._qa_all_raw_lines):,} lines)", fg="#86efac")
+        messagebox.showinfo("Full Log Saved", f"Saved {len(self._qa_all_raw_lines):,} total lines to:\n{out_path}")
 
     def _qa_pull_todays_screenshots_async(self) -> None:
         dest = os.path.join(self._qa_today_dir(), "Screenshots")
@@ -686,38 +870,6 @@ class VRAutoTrimmerApp(_BASE_TK):
                 self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
                 self.after(0, lambda e=exc: self._qa_append_log(f"  Error: {e}"))
                 self.after(0, lambda e=exc: messagebox.showwarning("QA Videos Error", str(e)))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _qa_pull_app_logs_async(self) -> None:
-        dest = os.path.join(self._qa_today_dir(), "Logs")
-        flt = self.qa_log_filter_var.get().strip()
-        self.qa_status_lbl.config(text="Pulling last app run logs...", fg="#fcd34d")
-        self._qa_append_log(f"\n=== Pulling Last App Run Logs ({flt or 'AUTO Last Run App PID'}) ===")
-
-        def worker() -> None:
-            try:
-                saved_path, preview, count, app_label = pull_last_app_logs_adb(
-                    dest,
-                    filter_keyword=flt,
-                    progress_cb=lambda m: self.after(0, lambda msg=m: self.qa_status_lbl.config(text=msg)),
-                )
-                def done() -> None:
-                    self.qa_status_lbl.config(text=f"Saved {count:,} lines ({app_label})", fg="#86efac")
-                    self._qa_append_log(f"Detected App: {app_label}")
-                    self._qa_append_log(f"Saved {count:,} lines to: {saved_path}")
-                    self._qa_append_log("(Full device logcat backup also saved in the same Logs folder.)")
-                    self._qa_append_log("--- Latest Log Tail ---")
-                    self._qa_append_log(preview[-12000:] if preview else "(Log buffer was empty)")
-                    messagebox.showinfo(
-                        "App Run Logs Saved",
-                        f"Detected App: {app_label}\nSaved {count:,} log line(s) to:\n{saved_path}\n\n(A full device logcat backup was also saved in the same folder.)",
-                    )
-                self.after(0, done)
-            except Exception as exc:
-                self.after(0, lambda: self.qa_status_lbl.config(text="Quest USB Error", fg="#f87171"))
-                self.after(0, lambda e=exc: self._qa_append_log(f"  Error: {e}"))
-                self.after(0, lambda e=exc: messagebox.showwarning("QA Logs Error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
 
