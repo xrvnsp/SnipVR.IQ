@@ -1160,3 +1160,14 @@ html, body {
   letter-spacing: 0.4px;
   vertical-align: middle;
 }
+
+.btn-recording {
+  background: var(--coral) !important;
+  color: #111111 !important;
+  animation: pulse-rec 1.1s ease-in-out infinite;
+}
+
+@keyframes pulse-rec {
+  0%, 100% { box-shadow: 3px 3px 0px var(--shadow-col); }
+  50% { box-shadow: 0 0 0 3px var(--coral), 3px 3px 0px var(--shadow-col); }
+}

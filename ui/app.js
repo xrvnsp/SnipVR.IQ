@@ -704,6 +704,75 @@ document.getElementById("btn-qa-save-sess").addEventListener("click", async () =
   await message(`Saved ${count.toLocaleString()} log line(s) to:\n${outPath}`, { title: "Session Log Saved" });
 });
 
+
+// ------------------------------------------------------------
+// QA Live Stream to Disk (adb logcat -> file, ~0 MB RAM)
+// ------------------------------------------------------------
+let liveLogTimer = null;
+let liveLogActive = false;
+
+function fmtMB(bytes) {
+  return (Number(bytes || 0) / (1024 * 1024)).toFixed(2);
+}
+
+async function pollLiveLogStatus() {
+  try {
+    const st = await invoke("cmd_qa_live_log_status");
+    liveLogActive = st.active;
+    const btn = document.getElementById("btn-qa-live-log");
+    if (st.active) {
+      btn.textContent = "■ Stop Live Debug Log";
+      btn.classList.add("btn-recording");
+      setQaStatus(`● LIVE: ${st.lines.toLocaleString()} lines (${fmtMB(st.bytes)} MB)`);
+    } else {
+      btn.textContent = "● Start Live Debug Log";
+      btn.classList.remove("btn-recording");
+      if (liveLogTimer) {
+        clearInterval(liveLogTimer);
+        liveLogTimer = null;
+      }
+    }
+  } catch (_) {}
+}
+
+document.getElementById("btn-qa-live-log").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-qa-live-log");
+  if (!liveLogActive) {
+    try {
+      const outPath = await invoke("cmd_qa_start_live_log", { exportDir: state.exportDir });
+      liveLogActive = true;
+      btn.textContent = "■ Stop Live Debug Log";
+      btn.classList.add("btn-recording");
+      setQaStatus("● LIVE: Streaming debug logs to disk...");
+      appendQaConsole(`\n=== LIVE DEBUG LOG STARTED (streaming straight to disk) ===\nFile: ${outPath}`);
+      setFooter(`Live debug log streaming to ${outPath}`);
+      if (liveLogTimer) clearInterval(liveLogTimer);
+      liveLogTimer = setInterval(pollLiveLogStatus, 1000);
+    } catch (err) {
+      await message(String(err), { title: "Live Debug Log Error", kind: "warning" });
+    }
+  } else {
+    try {
+      const st = await invoke("cmd_qa_stop_live_log");
+      liveLogActive = false;
+      if (liveLogTimer) {
+        clearInterval(liveLogTimer);
+        liveLogTimer = null;
+      }
+      btn.textContent = "● Start Live Debug Log";
+      btn.classList.remove("btn-recording");
+      setQaStatus(`Saved live log: ${st.lines.toLocaleString()} lines (${fmtMB(st.bytes)} MB)`);
+      appendQaConsole(`=== LIVE DEBUG LOG STOPPED: ${st.lines.toLocaleString()} lines (${fmtMB(st.bytes)} MB) ===\nSaved: ${st.output_path || ""}`);
+      await message(
+        `Live debug log saved!\n\nLines: ${st.lines.toLocaleString()}\nSize: ${fmtMB(st.bytes)} MB\nFile: ${st.output_path || ""}`,
+        { title: "Live Debug Log Saved", kind: "info" }
+      );
+    } catch (err) {
+      await message(String(err), { title: "Stop Live Log Error", kind: "warning" });
+    }
+  }
+});
+
 document.getElementById("btn-qa-save-full").addEventListener("click", async () => {
   try {
     const outPath = await invoke("cmd_qa_save_full_log", { exportDir: state.exportDir });

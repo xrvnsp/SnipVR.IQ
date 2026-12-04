@@ -6,15 +6,31 @@ mod analyzer;
 use adb::{AppLogSession, LogScanResponse, QuestAppItem, QuestStatus, QuestVideoItem};
 use analyzer::AnalysisResult;
 use chrono::Local;
-use std::fs;
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Mutex;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
+
+#[derive(Debug, Clone, Serialize)]
+struct LiveLogStatus {
+    active: bool,
+    output_path: Option<String>,
+    lines: u64,
+    bytes: u64,
+}
 
 struct AppState {
     temp_dir: PathBuf,
     last_sessions: Mutex<Vec<AppLogSession>>,
+    live_child: Arc<Mutex<Option<Child>>>,
+    live_active: Arc<AtomicBool>,
+    live_path: Mutex<Option<String>>,
+    live_lines: Arc<AtomicU64>,
+    live_bytes: Arc<AtomicU64>,
 }
 
 #[tauri::command]
@@ -297,16 +313,139 @@ fn cmd_qa_save_full_log(state: State<'_, AppState>, export_dir: String) -> Resul
     Ok(out_path.to_string_lossy().to_string())
 }
 
+
+#[tauri::command]
+fn cmd_qa_start_live_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    export_dir: String,
+) -> Result<String, String> {
+    if state.live_active.load(Ordering::Relaxed) {
+        return Err("Live debug log stream is already running.".into());
+    }
+    adb::ensure_quest_connected(&app)?;
+
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let dest_dir = PathBuf::from(export_dir).join("QA").join(today).join("Logs");
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create log folder: {e}"))?;
+    let out_path = dest_dir.join(format!("live_debug_log_{}.txt", stamp));
+    let out_path_str = out_path.to_string_lossy().to_string();
+
+    let file = File::create(&out_path).map_err(|e| format!("Failed to create log file: {e}"))?;
+    let adb_bin = analyzer::find_binary(&app, "adb.exe");
+
+    let mut cmd = Command::new(&adb_bin);
+    analyzer::hide_console(&mut cmd);
+    let mut child = cmd
+        .args(["logcat", "-v", "threadtime"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to start adb logcat stream: {e}"))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture adb logcat stdout".to_string())?;
+
+    state.live_lines.store(0, Ordering::Relaxed);
+    state.live_bytes.store(0, Ordering::Relaxed);
+    state.live_active.store(true, Ordering::Relaxed);
+    if let Ok(mut p) = state.live_path.lock() {
+        *p = Some(out_path_str.clone());
+    }
+    if let Ok(mut c) = state.live_child.lock() {
+        *c = Some(child);
+    }
+
+    let lines_ctr = Arc::clone(&state.live_lines);
+    let bytes_ctr = Arc::clone(&state.live_bytes);
+    let active_flag = Arc::clone(&state.live_active);
+
+    std::thread::spawn(move || {
+        let mut reader = BufReader::with_capacity(64 * 1024, stdout);
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        let mut line_buf = String::with_capacity(512);
+        let mut since_flush = 0u32;
+
+        while active_flag.load(Ordering::Relaxed) {
+            line_buf.clear();
+            match reader.read_line(&mut line_buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if line_buf.contains("MessageExecutionMonitor") {
+                        continue;
+                    }
+                    if writer.write_all(line_buf.as_bytes()).is_ok() {
+                        lines_ctr.fetch_add(1, Ordering::Relaxed);
+                        bytes_ctr.fetch_add(n as u64, Ordering::Relaxed);
+                        since_flush += 1;
+                        if since_flush >= 100 {
+                            let _ = writer.flush();
+                            since_flush = 0;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = writer.flush();
+        active_flag.store(false, Ordering::Relaxed);
+    });
+
+    Ok(out_path_str)
+}
+
+#[tauri::command]
+fn cmd_qa_live_log_status(state: State<'_, AppState>) -> LiveLogStatus {
+    let output_path = state.live_path.lock().ok().and_then(|p| p.clone());
+    LiveLogStatus {
+        active: state.live_active.load(Ordering::Relaxed),
+        output_path,
+        lines: state.live_lines.load(Ordering::Relaxed),
+        bytes: state.live_bytes.load(Ordering::Relaxed),
+    }
+}
+
+#[tauri::command]
+fn cmd_qa_stop_live_log(state: State<'_, AppState>) -> Result<LiveLogStatus, String> {
+    state.live_active.store(false, Ordering::Relaxed);
+    if let Ok(mut guard) = state.live_child.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    let output_path = state.live_path.lock().ok().and_then(|p| p.clone());
+    Ok(LiveLogStatus {
+        active: false,
+        output_path,
+        lines: state.live_lines.load(Ordering::Relaxed),
+        bytes: state.live_bytes.load(Ordering::Relaxed),
+    })
+}
+
 fn main() {
     let temp_dir = std::env::temp_dir().join(format!("snipvr_iq_quest_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_dir);
     let cleanup_dir = temp_dir.clone();
+    let live_child = Arc::new(Mutex::new(None));
+    let live_active = Arc::new(AtomicBool::new(false));
+    let cleanup_child = Arc::clone(&live_child);
+    let cleanup_active = Arc::clone(&live_active);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             temp_dir,
             last_sessions: Mutex::new(Vec::new()),
+            live_child,
+            live_active,
+            live_path: Mutex::new(None),
+            live_lines: Arc::new(AtomicU64::new(0)),
+            live_bytes: Arc::new(AtomicU64::new(0)),
         })
         .invoke_handler(tauri::generate_handler![
             get_default_export_dir,
@@ -328,10 +467,20 @@ fn main() {
             cmd_qa_scan_sessions,
             cmd_qa_clear_cache,
             cmd_qa_save_session,
-            cmd_qa_save_full_log
+            cmd_qa_save_full_log,
+            cmd_qa_start_live_log,
+            cmd_qa_live_log_status,
+            cmd_qa_stop_live_log
         ])
         .on_window_event(move |_window, event| {
             if let tauri::WindowEvent::Destroyed = event {
+                cleanup_active.store(false, Ordering::Relaxed);
+                if let Ok(mut guard) = cleanup_child.lock() {
+                    if let Some(mut child) = guard.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
                 let _ = fs::remove_dir_all(&cleanup_dir);
             }
         })

@@ -72,7 +72,7 @@ fn run_adb(app: &AppHandle, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn ensure_quest_connected(app: &AppHandle) -> Result<String, String> {
+pub fn ensure_quest_connected(app: &AppHandle) -> Result<String, String> {
     let out = run_adb(app, &["devices"])?;
     for line in out.lines().skip(1) {
         let l = line.trim();
