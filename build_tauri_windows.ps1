@@ -100,6 +100,7 @@ foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
 Write-Host "=== 5. Building SnipVR.IQ (Fast Incremental Build) ===" -ForegroundColor Cyan
 Push-Location (Join-Path $Root "src-tauri")
 try {
+    & cargo clean -p snipvr-iq
     & cargo tauri build --bundles nsis
     if ($LASTEXITCODE -ne 0) {
         throw "cargo tauri build failed (exit code $LASTEXITCODE)."
@@ -111,7 +112,7 @@ try {
 # Copy final outputs into local dist\ folder for easy access
 $DistOut = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $DistOut | Out-Null
-$ExeBuilt = Join-Path $SharedTarget "release\SnipVR.IQ.exe"
+$ExeBuilt = Join-Path $SharedTarget "release\snipvr-iq.exe"
 $NsisDir = Join-Path $SharedTarget "release\bundle\nsis"
 if (Test-Path $ExeBuilt) { Copy-Item $ExeBuilt -Destination (Join-Path $DistOut "SnipVR.IQ.exe") -Force }
 if (Test-Path $NsisDir) {

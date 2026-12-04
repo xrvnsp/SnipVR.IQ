@@ -709,7 +709,7 @@ document.getElementById("btn-qa-apk").addEventListener("click", pickAndInstallAp
 // 5 Neo-Brutalist Themes (3 Dark + 2 Light, saved to localStorage)
 // ------------------------------------------------------------
 const themeSelect = document.getElementById("theme-select");
-const savedTheme = localStorage.getItem("snipvr_theme") || "cyber-dark";
+const savedTheme = localStorage.getItem("snipvr_theme") || "synth-dark";
 document.documentElement.setAttribute("data-theme", savedTheme);
 if (themeSelect) {
   themeSelect.value = savedTheme;

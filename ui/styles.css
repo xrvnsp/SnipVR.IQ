@@ -809,3 +809,137 @@ html, body {
   0% { background-position: 0 0; }
   100% { background-position: 44px 0; }
 }
+
+
+/* ============================================================
+   10 Eye-Pleasing Neo-Brutalist Themes (8 Dark + 2 Light)
+   ============================================================ */
+[data-theme="catppuccin-mocha"] {
+  --bg: #1E1E2E; --surface: #252538; --surface-alt: #313244;
+  --header-bg: #181825; --header-ink: #CDD6F4; --header-sub: #BAC2DE;
+  --quest-bg: #26233A; --apk-bg: #312529;
+  --ink: #CDD6F4; --muted: #A6ADC8;
+  --border-col: #11111B; --outline-col: #45475A; --shadow-col: #11111B;
+  --btn-ink: #11111B; --btn-white-bg: #313244; --btn-white-ink: #CDD6F4;
+  --yellow: #F9E2AF; --mint: #A6E3A1; --cyan: #89DCEB; --lilac: #CBA6F7; --orange: #FAB387; --coral: #F38BA8;
+  --th-bg: #11111B; --th-ink: #CBA6F7; --row-hover: #313244; --row-sel: #3E405E;
+  --row-warn-bg: #40202C; --row-warn-ink: #F38BA8; --skillveri-ink: #A6E3A1;
+  --input-bg: #181825; --console-bg: #11111B; --console-ink: #A6E3A1; --status-bg: #11111B; --status-ink: #BAC2DE;
+}
+
+[data-theme="nord-frost"] {
+  --bg: #2E3440; --surface: #3B4252; --surface-alt: #434C5E;
+  --header-bg: #242933; --header-ink: #ECEFF4; --header-sub: #D8DEE9;
+  --quest-bg: #333C4D; --apk-bg: #3D3535;
+  --ink: #ECEFF4; --muted: #A5B4C8;
+  --border-col: #1B2028; --outline-col: #4C566A; --shadow-col: #1B2028;
+  --btn-ink: #1B2028; --btn-white-bg: #434C5E; --btn-white-ink: #ECEFF4;
+  --yellow: #EBCB8B; --mint: #A3BE8C; --cyan: #88C0D0; --lilac: #B48EAD; --orange: #D08770; --coral: #BF616A;
+  --th-bg: #1B2028; --th-ink: #88C0D0; --row-hover: #434C5E; --row-sel: #4C566A;
+  --row-warn-bg: #4A272C; --row-warn-ink: #F5B7BD; --skillveri-ink: #A3BE8C;
+  --input-bg: #242933; --console-bg: #1B2028; --console-ink: #88C0D0; --status-bg: #1B2028; --status-ink: #D8DEE9;
+}
+
+[data-theme="tokyo-night"] {
+  --bg: #1A1B26; --surface: #24283B; --surface-alt: #2F3549;
+  --header-bg: #16161E; --header-ink: #C0CAF5; --header-sub: #A9B1D6;
+  --quest-bg: #23223A; --apk-bg: #2F2329;
+  --ink: #C0CAF5; --muted: #7AA2F7;
+  --border-col: #0F0F14; --outline-col: #414868; --shadow-col: #0F0F14;
+  --btn-ink: #15161E; --btn-white-bg: #2F3549; --btn-white-ink: #C0CAF5;
+  --yellow: #E0AF68; --mint: #9ECE6A; --cyan: #7DCFFF; --lilac: #BB9AF7; --orange: #FF9E64; --coral: #F7768E;
+  --th-bg: #0F0F14; --th-ink: #7AA2F7; --row-hover: #292E42; --row-sel: #33467C;
+  --row-warn-bg: #3F1E2A; --row-warn-ink: #F7768E; --skillveri-ink: #9ECE6A;
+  --input-bg: #16161E; --console-bg: #0F0F14; --console-ink: #7DCFFF; --status-bg: #0F0F14; --status-ink: #A9B1D6;
+}
+
+[data-theme="gruvbox-warm"] {
+  --bg: #282828; --surface: #32302F; --surface-alt: #3C3836;
+  --header-bg: #1D2021; --header-ink: #EBDBB2; --header-sub: #D5C4A1;
+  --quest-bg: #352F2B; --apk-bg: #3C2E26;
+  --ink: #EBDBB2; --muted: #BDAE93;
+  --border-col: #141617; --outline-col: #504945; --shadow-col: #141617;
+  --btn-ink: #1D2021; --btn-white-bg: #3C3836; --btn-white-ink: #EBDBB2;
+  --yellow: #FABD2F; --mint: #B8BB26; --cyan: #83A598; --lilac: #D3869B; --orange: #FE8019; --coral: #FB4934;
+  --th-bg: #1D2021; --th-ink: #FABD2F; --row-hover: #3C3836; --row-sel: #504945;
+  --row-warn-bg: #4A1F1C; --row-warn-ink: #FB887D; --skillveri-ink: #B8BB26;
+  --input-bg: #1D2021; --console-bg: #1D2021; --console-ink: #B8BB26; --status-bg: #1D2021; --status-ink: #D5C4A1;
+}
+
+[data-theme="rose-pine"] {
+  --bg: #191724; --surface: #1F1D2E; --surface-alt: #26233A;
+  --header-bg: #14121D; --header-ink: #E0DEF4; --header-sub: #C4A7E7;
+  --quest-bg: #26233A; --apk-bg: #2E212B;
+  --ink: #E0DEF4; --muted: #908CAA;
+  --border-col: #0D0B14; --outline-col: #403D52; --shadow-col: #0D0B14;
+  --btn-ink: #191724; --btn-white-bg: #26233A; --btn-white-ink: #E0DEF4;
+  --yellow: #F6C177; --mint: #9CCFD8; --cyan: #31748F; --lilac: #C4A7E7; --orange: #EBBCBA; --coral: #EB6F92;
+  --th-bg: #0D0B14; --th-ink: #EBBCBA; --row-hover: #26233A; --row-sel: #403D52;
+  --row-warn-bg: #3F1C2A; --row-warn-ink: #EB6F92; --skillveri-ink: #9CCFD8;
+  --input-bg: #14121D; --console-bg: #0D0B14; --console-ink: #9CCFD8; --status-bg: #0D0B14; --status-ink: #E0DEF4;
+}
+
+[data-theme="dracula-soft"] {
+  --bg: #21222C; --surface: #282A36; --surface-alt: #343746;
+  --header-bg: #191A21; --header-ink: #F8F8F2; --header-sub: #BD93F9;
+  --quest-bg: #2D2A42; --apk-bg: #382A2E;
+  --ink: #F8F8F2; --muted: #9EA6C9;
+  --border-col: #101116; --outline-col: #44475A; --shadow-col: #101116;
+  --btn-ink: #191A21; --btn-white-bg: #343746; --btn-white-ink: #F8F8F2;
+  --yellow: #F1FA8C; --mint: #50FA7B; --cyan: #8BE9FD; --lilac: #BD93F9; --orange: #FFB86C; --coral: #FF5555;
+  --th-bg: #191A21; --th-ink: #BD93F9; --row-hover: #343746; --row-sel: #44475A;
+  --row-warn-bg: #461E24; --row-warn-ink: #FF8E8E; --skillveri-ink: #50FA7B;
+  --input-bg: #191A21; --console-bg: #191A21; --console-ink: #50FA7B; --status-bg: #191A21; --status-ink: #F8F8F2;
+}
+
+[data-theme="obsidian-amber"] {
+  --bg: #0B0C0E; --surface: #14161A; --surface-alt: #1E2127;
+  --header-bg: #070809; --header-ink: #F5F5F4; --header-sub: #D6D3D1;
+  --quest-bg: #1C1914; --apk-bg: #241C11;
+  --ink: #F5F5F4; --muted: #A8A29E;
+  --border-col: #000000; --outline-col: #44403C; --shadow-col: #000000;
+  --btn-ink: #0B0C0E; --btn-white-bg: #1E2127; --btn-white-ink: #F5F5F4;
+  --yellow: #F59E0B; --mint: #34D399; --cyan: #38BDF8; --lilac: #D97706; --orange: #FBBF24; --coral: #F87171;
+  --th-bg: #000000; --th-ink: #F59E0B; --row-hover: #1E2127; --row-sel: #3B2B14;
+  --row-warn-bg: #3D1717; --row-warn-ink: #FCA5A5; --skillveri-ink: #FBBF24;
+  --input-bg: #070809; --console-bg: #050506; --console-ink: #FBBF24; --status-bg: #050506; --status-ink: #D6D3D1;
+}
+
+[data-theme="everforest-dark"] {
+  --bg: #272E33; --surface: #2E383C; --surface-alt: #374145;
+  --header-bg: #1E2326; --header-ink: #D3C6AA; --header-sub: #A7C080;
+  --quest-bg: #2B3632; --apk-bg: #38332B;
+  --ink: #D3C6AA; --muted: #9DA9A0;
+  --border-col: #161A1C; --outline-col: #495156; --shadow-col: #161A1C;
+  --btn-ink: #1E2326; --btn-white-bg: #374145; --btn-white-ink: #D3C6AA;
+  --yellow: #DBBC7F; --mint: #A7C080; --cyan: #83C092; --lilac: #D699B6; --orange: #E69875; --coral: #E67E80;
+  --th-bg: #1E2326; --th-ink: #A7C080; --row-hover: #374145; --row-sel: #425047;
+  --row-warn-bg: #4A2A2D; --row-warn-ink: #E67E80; --skillveri-ink: #A7C080;
+  --input-bg: #1E2326; --console-bg: #1E2326; --console-ink: #A7C080; --status-bg: #1E2326; --status-ink: #D3C6AA;
+}
+
+[data-theme="solarized-sand"] {
+  --bg: #FDF6E3; --surface: #EEE8D5; --surface-alt: #E4DDC8;
+  --header-bg: #EEE8D5; --header-ink: #073642; --header-sub: #586E75;
+  --quest-bg: #E6E0CE; --apk-bg: #F5E6CC;
+  --ink: #073642; --muted: #586E75;
+  --border-col: #073642; --outline-col: #073642; --shadow-col: #073642;
+  --btn-ink: #073642; --btn-white-bg: #FDF6E3; --btn-white-ink: #073642;
+  --yellow: #E5B526; --mint: #859900; --cyan: #2AA198; --lilac: #6C71C4; --orange: #CB4B16; --coral: #DC322F;
+  --th-bg: #073642; --th-ink: #FDF6E3; --row-hover: #E4DDC8; --row-sel: #CBE5E2;
+  --row-warn-bg: #F9D8D6; --row-warn-ink: #991B1B; --skillveri-ink: #5A6B00;
+  --input-bg: #FDF6E3; --console-bg: #002B36; --console-ink: #2AA198; --status-bg: #073642; --status-ink: #FDF6E3;
+}
+
+[data-theme="paper-mint"] {
+  --bg: #F8FAFC; --surface: #FFFFFF; --surface-alt: #E2E8F0;
+  --header-bg: #FFFFFF; --header-ink: #0F172A; --header-sub: #334155;
+  --quest-bg: #ECFDF5; --apk-bg: #FFF7ED;
+  --ink: #0F172A; --muted: #475569;
+  --border-col: #0F172A; --outline-col: #0F172A; --shadow-col: #0F172A;
+  --btn-ink: #0F172A; --btn-white-bg: #FFFFFF; --btn-white-ink: #0F172A;
+  --yellow: #FDE047; --mint: #34D399; --cyan: #38BDF8; --lilac: #C084FC; --orange: #FB923C; --coral: #F87171;
+  --th-bg: #0F172A; --th-ink: #F8FAFC; --row-hover: #F1F5F9; --row-sel: #D1FAE5;
+  --row-warn-bg: #FEE2E2; --row-warn-ink: #991B1B; --skillveri-ink: #047857;
+  --input-bg: #FFFFFF; --console-bg: #0F172A; --console-ink: #34D399; --status-bg: #0F172A; --status-ink: #F8FAFC;
+}
