@@ -9,6 +9,7 @@ const state = {
   questStatus: null,
   qaSessions: [],
   selectedSessionIdx: null,
+  devApps: [],
 };
 
 function fmtTime(sec) {
@@ -41,7 +42,7 @@ function hideProgress() {
 }
 
 // ------------------------------------------------------------
-// Tabs
+// Tabs (TRIM & EXPORT, QA, DEV)
 // ------------------------------------------------------------
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -49,6 +50,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "dev" && state.questStatus?.connected && state.devApps.length === 0) {
+      refreshQuestApps();
+    }
   });
 });
 
@@ -58,7 +62,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 function renderTable() {
   const tbody = document.getElementById("video-tbody");
   if (state.videos.length === 0) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="9">Drag &amp; drop .mp4 files/folders here, or click <strong>+ Add Video(s)</strong> / <strong>Browse Quest (USB)</strong>.</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="9">Drag &amp; drop <strong>.mp4</strong> videos/folders to auto-trim, or drop any <strong>.apk</strong> to install to Quest.</td></tr>`;
     updateTotals();
     clearPreview();
     return;
@@ -93,7 +97,7 @@ function updateTotals() {
   const kept = state.videos.reduce((a, v) => a + (v.kept_duration || 0), 0);
   const rem = Math.max(0, orig - kept);
   document.getElementById("totals-bar").textContent =
-    `Total Original: ${fmtTime(orig)}   |   Trimmed Total Duration: ${fmtTime(kept)}   |   Removed: ${fmtTime(rem)}`;
+    `ORIGINAL: ${fmtTime(orig)}   |   TRIMMED TOTAL: ${fmtTime(kept)}   |   REMOVED: ${fmtTime(rem)}`;
 }
 
 function clearPreview() {
@@ -356,7 +360,7 @@ document.getElementById("btn-export-all").addEventListener("click", async () => 
 });
 
 // ------------------------------------------------------------
-// Quest USB Live Status, Browser, Screenshot & Direct Save
+// Quest Live Status (USB / Wi-Fi, Battery %, Free Storage GB)
 // ------------------------------------------------------------
 async function refreshQuestStatus() {
   const info = await invoke("cmd_quest_status");
@@ -367,14 +371,30 @@ async function refreshQuestStatus() {
   const btnDirect = document.getElementById("btn-direct-save");
 
   if (info.connected) {
-    const latest = info.latest_video || "None found";
-    lbl.textContent = `● Quest Connected  |  Last in Oculus > VideoShots (${info.total_videos}): ${latest}`;
+    const mode = info.is_wireless ? "Wi-Fi" : "USB";
+    const parts = [`● Quest (${mode})`];
+    if (info.battery_pct !== null && info.battery_pct !== undefined) {
+      parts.push(`🔋 ${info.battery_pct}%`);
+    }
+    if (info.free_storage_gb !== null && info.free_storage_gb !== undefined) {
+      parts.push(`💾 ${Number(info.free_storage_gb).toFixed(1)} GB free`);
+    }
+    if (info.latest_video) {
+      parts.push(`Last (${info.total_videos}): ${info.latest_video}`);
+    } else {
+      parts.push("Videos: 0");
+    }
+    const text = parts.join("  |  ");
+    lbl.textContent = text;
+    lbl.title = text;
     lbl.classList.add("connected");
     btnLatest.disabled = !info.latest_video;
     btnDirect.disabled = !info.latest_video;
     btnShot.disabled = false;
   } else {
-    lbl.textContent = "○ Quest Not Detected over USB (connect USB & allow debugging inside headset)";
+    const text = "○ Quest Offline (connect USB or Wireless ADB)";
+    lbl.textContent = text;
+    lbl.title = text;
     lbl.classList.remove("connected");
     btnLatest.disabled = true;
     btnDirect.disabled = true;
@@ -393,7 +413,7 @@ document.getElementById("btn-pull-latest").addEventListener("click", async () =>
     if (paths.length) await enqueueAndAnalyze(paths);
   } catch (err) {
     hideProgress();
-    await message(String(err), { title: "Quest USB Error", kind: "warning" });
+    await message(String(err), { title: "Quest Connection Error", kind: "warning" });
   }
 });
 
@@ -458,7 +478,7 @@ document.getElementById("btn-browse-quest").addEventListener("click", async () =
     document.getElementById("quest-modal").classList.remove("hidden");
   } catch (err) {
     hideProgress();
-    await message(String(err), { title: "Quest USB", kind: "warning" });
+    await message(String(err), { title: "Quest Connection", kind: "warning" });
   }
 });
 
@@ -517,7 +537,7 @@ document.getElementById("btn-qa-shots").addEventListener("click", async () => {
       await message("No screenshots from today were found in /sdcard/Oculus/Screenshots.", { title: "QA Screenshots" });
     }
   } catch (err) {
-    setQaStatus("Quest USB Error");
+    setQaStatus("Quest Connection Error");
     await message(String(err), { title: "QA Screenshots Error", kind: "warning" });
   }
 });
@@ -541,7 +561,7 @@ document.getElementById("btn-qa-vids").addEventListener("click", async () => {
       await message("No videos from today were found in /sdcard/Oculus/VideoShots.", { title: "QA Videos" });
     }
   } catch (err) {
-    setQaStatus("Quest USB Error");
+    setQaStatus("Quest Connection Error");
     await message(String(err), { title: "QA Videos Error", kind: "warning" });
   }
 });
@@ -556,7 +576,7 @@ async function scanAppSessions() {
     renderQaSessions();
     setQaStatus(`Found ${state.qaSessions.length} app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
   } catch (err) {
-    setQaStatus("Quest USB Error");
+    setQaStatus("Quest Connection Error");
     await message(String(err), { title: "QA Logs Error", kind: "warning" });
   }
 }
@@ -638,36 +658,117 @@ document.getElementById("btn-qa-save-full").addEventListener("click", async () =
 });
 
 // ------------------------------------------------------------
-// Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
+// DEV TAB: Wireless ADB, APK Sideloader & Quest App Manager
 // ------------------------------------------------------------
-async function init() {
-  state.exportDir = await invoke("get_default_export_dir");
-  document.getElementById("export-dir-label").textContent = state.exportDir;
+document.getElementById("btn-dev-wifi-on").addEventListener("click", async () => {
+  showProgress("Enabling Wireless ADB (TCP/IP 5555) on Quest...", 100, true);
+  try {
+    const res = await invoke("cmd_enable_wireless_adb");
+    hideProgress();
+    setFooter(res);
+    await refreshQuestStatus();
+    await message(res, { title: "Wireless ADB Enabled", kind: "info" });
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Wireless ADB Error", kind: "warning" });
+  }
+});
 
-  await listen("progress", (ev) => {
-    const { label, percent } = ev.payload;
-    showProgress(label, percent);
-  });
+document.getElementById("btn-dev-wifi-off").addEventListener("click", async () => {
+  showProgress("Disconnecting Wireless ADB...", 100, true);
+  try {
+    const res = await invoke("cmd_disconnect_wireless_adb");
+    hideProgress();
+    setFooter(res);
+    await refreshQuestStatus();
+    await message(res, { title: "Wireless ADB", kind: "info" });
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Wireless ADB Error", kind: "warning" });
+  }
+});
 
-  // Native Tauri v2 Drag-and-Drop (zero crashes on Win64!)
-  const dz = document.getElementById("drop-zone");
-  await listen("tauri://drag-enter", () => dz.classList.add("drag-over"));
-  await listen("tauri://drag-leave", () => dz.classList.remove("drag-over"));
-  await listen("tauri://drag-drop", async (ev) => {
-    dz.classList.remove("drag-over");
-    const paths = ev.payload?.paths || [];
-    if (!paths.length) return;
-    const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
-    const rest = paths.filter((p) => !p.toLowerCase().endsWith(".apk"));
-    if (apks.length) await installApks(apks);
-    if (rest.length) await enqueueAndAnalyze(rest);
-  });
-
-  await refreshQuestStatus();
-  setInterval(refreshQuestStatus, 8000);
+async function refreshQuestApps() {
+  const allApps = document.getElementById("chk-dev-all-apps").checked;
+  const filterPrefix = allApps ? "" : "skillveri";
+  showProgress("Listing installed apps on Meta Quest...", 100, true);
+  try {
+    state.devApps = await invoke("cmd_list_quest_apps", { filterPrefix });
+    hideProgress();
+    renderQuestApps();
+    setFooter(`Loaded ${state.devApps.length} installed Quest app(s).`);
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Quest App Manager Error", kind: "warning" });
+  }
 }
 
+function renderQuestApps() {
+  const tbody = document.getElementById("dev-apps-tbody");
+  if (!state.devApps.length) {
+    const hint = document.getElementById("chk-dev-all-apps").checked
+      ? "No 3rd-party apps found on Meta Quest."
+      : "No matching *.skillveri.* apps found. Check <strong>Show all 3rd-party apps</strong> to list everything.";
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="3">${hint}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = "";
+  for (const app of state.devApps) {
+    const tr = document.createElement("tr");
+    if (app.package.toLowerCase().includes("skillveri")) tr.classList.add("skillveri-row");
+    tr.innerHTML = `
+      <td>${app.package}</td>
+      <td><span class="state-badge ${app.is_running ? "running" : "stopped"}">${app.is_running ? "RUNNING" : "STOPPED"}</span></td>
+      <td>
+        <div class="app-action-group">
+          <button class="btn btn-xs btn-mint" data-act="launch">Launch</button>
+          <button class="btn btn-xs btn-yellow" data-act="force-stop">Force Stop</button>
+          <button class="btn btn-xs btn-orange" data-act="clear-data">Clear Data</button>
+          <button class="btn btn-xs btn-coral" data-act="uninstall">Uninstall</button>
+        </div>
+      </td>
+    `;
+    tr.querySelectorAll("button[data-act]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        runQuestAppAction(app.package, btn.dataset.act);
+      });
+    });
+    tbody.appendChild(tr);
+  }
+}
 
+async function runQuestAppAction(pkg, action) {
+  if (action === "clear-data") {
+    const ok = await ask(`Clear all app data & cached login/license state for:\n${pkg}?`, {
+      title: "Confirm Clear Data",
+    });
+    if (!ok) return;
+  } else if (action === "uninstall") {
+    const ok = await ask(`Uninstall ${pkg} from Meta Quest?`, {
+      title: "Confirm Uninstall",
+    });
+    if (!ok) return;
+  }
+  showProgress(`Running ${action} on ${pkg}...`, 100, true);
+  try {
+    const res = await invoke("cmd_quest_app_action", { package: pkg, action });
+    hideProgress();
+    setFooter(res);
+    await refreshQuestApps();
+    await message(res, { title: "Quest App Manager", kind: "info" });
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Quest App Manager Error", kind: "error" });
+  }
+}
+
+document.getElementById("btn-dev-refresh-apps").addEventListener("click", refreshQuestApps);
+document.getElementById("chk-dev-all-apps").addEventListener("change", refreshQuestApps);
+
+// ------------------------------------------------------------
+// APK Sideloader (Global Drag & Drop + Dev Tab Button)
+// ------------------------------------------------------------
 async function installApks(apkPaths) {
   for (let i = 0; i < apkPaths.length; i++) {
     const apk = apkPaths[i];
@@ -701,12 +802,40 @@ async function pickAndInstallApk() {
   await installApks(arr);
 }
 
-document.getElementById("btn-install-apk-top").addEventListener("click", pickAndInstallApk);
-document.getElementById("btn-qa-apk").addEventListener("click", pickAndInstallApk);
-
+document.getElementById("btn-dev-apk").addEventListener("click", pickAndInstallApk);
 
 // ------------------------------------------------------------
-// 5 Neo-Brutalist Themes (3 Dark + 2 Light, saved to localStorage)
+// Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
+// ------------------------------------------------------------
+async function init() {
+  state.exportDir = await invoke("get_default_export_dir");
+  document.getElementById("export-dir-label").textContent = state.exportDir;
+
+  await listen("progress", (ev) => {
+    const { label, percent } = ev.payload;
+    showProgress(label, percent);
+  });
+
+  // Native Tauri v2 Drag-and-Drop (zero crashes on Win64!)
+  const dz = document.getElementById("drop-zone");
+  await listen("tauri://drag-enter", () => dz.classList.add("drag-over"));
+  await listen("tauri://drag-leave", () => dz.classList.remove("drag-over"));
+  await listen("tauri://drag-drop", async (ev) => {
+    dz.classList.remove("drag-over");
+    const paths = ev.payload?.paths || [];
+    if (!paths.length) return;
+    const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
+    const rest = paths.filter((p) => !p.toLowerCase().endsWith(".apk"));
+    if (apks.length) await installApks(apks);
+    if (rest.length) await enqueueAndAnalyze(rest);
+  });
+
+  await refreshQuestStatus();
+  setInterval(refreshQuestStatus, 8000);
+}
+
+// ------------------------------------------------------------
+// 11 Neo-Brutalist Themes (Synthwave Brutal + 10 Eye-Pleasing Themes)
 // ------------------------------------------------------------
 const themeSelect = document.getElementById("theme-select");
 const savedTheme = localStorage.getItem("snipvr_theme") || "synth-dark";

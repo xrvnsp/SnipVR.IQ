@@ -13,8 +13,17 @@ use tauri::AppHandle;
 pub struct QuestStatus {
     pub connected: bool,
     pub device_id: Option<String>,
+    pub is_wireless: bool,
+    pub battery_pct: Option<u8>,
+    pub free_storage_gb: Option<f64>,
     pub latest_video: Option<String>,
     pub total_videos: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestAppItem {
+    pub package: String,
+    pub is_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,10 +87,32 @@ pub fn get_quest_status(app: &AppHandle) -> QuestStatus {
         return QuestStatus {
             connected: false,
             device_id: None,
+            is_wireless: false,
+            battery_pct: None,
+            free_storage_gb: None,
             latest_video: None,
             total_videos: 0,
         };
     };
+    let is_wireless = dev_id.contains(':');
+
+    // Battery %
+    let batt_out = run_adb(app, &["shell", "dumpsys battery"]).unwrap_or_default();
+    let re_batt = Regex::new(r"level:\s*(\d+)").unwrap();
+    let battery_pct = re_batt
+        .captures(&batt_out)
+        .and_then(|c| c[1].parse::<u8>().ok());
+
+    // Free storage in GB from df -k /sdcard
+    let df_out = run_adb(app, &["shell", "df -k /sdcard"]).unwrap_or_default();
+    let free_storage_gb = df_out.lines().nth(1).and_then(|line| {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // Filesystem 1K-blocks Used Available Use% Mounted
+        cols.get(3)
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|kb| ((kb / 1_048_576.0) * 10.0).round() / 10.0)
+    });
+
     let ls = run_adb(app, &["shell", "ls -1t /sdcard/Oculus/VideoShots"]).unwrap_or_default();
     let mp4s: Vec<String> = ls
         .lines()
@@ -91,6 +122,9 @@ pub fn get_quest_status(app: &AppHandle) -> QuestStatus {
     QuestStatus {
         connected: true,
         device_id: Some(dev_id),
+        is_wireless,
+        battery_pct,
+        free_storage_gb,
         latest_video: mp4s.first().cloned(),
         total_videos: mp4s.len(),
     }
@@ -459,5 +493,80 @@ pub fn install_apk_to_quest(app: &AppHandle, apk_path: &str) -> Result<String, S
         Ok(format!("Installed {} on Meta Quest!", fname))
     } else {
         Ok(format!("{} -> {}", fname, out.trim()))
+    }
+}
+
+
+pub fn enable_wireless_adb(app: &AppHandle) -> Result<String, String> {
+    ensure_quest_connected(app)?;
+    let ip_out = run_adb(app, &["shell", "ip -f inet addr show wlan0"])?;
+    let re_ip = Regex::new(r"inet\s+(\d+\.\d+\.\d+\.\d+)").unwrap();
+    let ip = re_ip
+        .captures(&ip_out)
+        .map(|c| c[1].to_string())
+        .ok_or_else(|| "Could not detect Quest Wi-Fi IP. Make sure Quest is connected to the same Wi-Fi network.".to_string())?;
+
+    let _ = run_adb(app, &["tcpip", "5555"])?;
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let target = format!("{}:5555", ip);
+    let conn = run_adb(app, &["connect", &target])?;
+    Ok(format!("Wireless ADB enabled at {} ({}). You can now unplug the USB cable!", target, conn.trim()))
+}
+
+pub fn disconnect_wireless_adb(app: &AppHandle) -> Result<String, String> {
+    let out = run_adb(app, &["disconnect"])?;
+    Ok(out.trim().to_string())
+}
+
+pub fn list_quest_apps(app: &AppHandle, filter_prefix: &str) -> Result<Vec<QuestAppItem>, String> {
+    ensure_quest_connected(app)?;
+    let out = run_adb(app, &["shell", "pm list packages -3"])?;
+    let mut pkgs: Vec<String> = out
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:"))
+        .map(|s| s.trim().to_string())
+        .filter(|p| {
+            if filter_prefix.is_empty() {
+                true
+            } else {
+                p.to_lowercase().contains(&filter_prefix.to_lowercase())
+            }
+        })
+        .collect();
+    pkgs.sort();
+
+    // Check which ones have an active PID
+    let ps_out = run_adb(app, &["shell", "ps -A -o NAME"]).unwrap_or_default();
+    let mut items = Vec::new();
+    for pkg in pkgs {
+        let running = ps_out.lines().any(|l| l.trim() == pkg);
+        items.push(QuestAppItem {
+            package: pkg,
+            is_running: running,
+        });
+    }
+    Ok(items)
+}
+
+pub fn quest_app_action(app: &AppHandle, package: &str, action: &str) -> Result<String, String> {
+    ensure_quest_connected(app)?;
+    match action {
+        "launch" => {
+            let out = run_adb(app, &["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"])?;
+            Ok(format!("Launched {} ({})", package, out.lines().last().unwrap_or("OK").trim()))
+        }
+        "force-stop" => {
+            let _ = run_adb(app, &["shell", "am", "force-stop", package])?;
+            Ok(format!("Force-stopped {}", package))
+        }
+        "clear-data" => {
+            let out = run_adb(app, &["shell", "pm", "clear", package])?;
+            Ok(format!("Cleared data for {} ({})", package, out.trim()))
+        }
+        "uninstall" => {
+            let out = run_adb(app, &["uninstall", package])?;
+            Ok(format!("Uninstalled {} ({})", package, out.trim()))
+        }
+        _ => Err(format!("Unknown action: {}", action)),
     }
 }

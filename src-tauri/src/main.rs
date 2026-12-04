@@ -3,7 +3,7 @@
 mod adb;
 mod analyzer;
 
-use adb::{AppLogSession, LogScanResponse, QuestStatus, QuestVideoItem};
+use adb::{AppLogSession, LogScanResponse, QuestAppItem, QuestStatus, QuestVideoItem};
 use analyzer::AnalysisResult;
 use chrono::Local;
 use std::fs;
@@ -116,6 +116,9 @@ async fn cmd_quest_status(app: AppHandle) -> QuestStatus {
         .unwrap_or(QuestStatus {
             connected: false,
             device_id: None,
+            is_wireless: false,
+            battery_pct: None,
+            free_storage_gb: None,
             latest_video: None,
             total_videos: 0,
         })
@@ -140,6 +143,34 @@ async fn cmd_pull_quest_videos_temp(
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_enable_wireless_adb(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || adb::enable_wireless_adb(&app))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_disconnect_wireless_adb(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || adb::disconnect_wireless_adb(&app))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_list_quest_apps(app: AppHandle, filter_prefix: String) -> Result<Vec<QuestAppItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || adb::list_quest_apps(&app, &filter_prefix))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn cmd_quest_app_action(app: AppHandle, package: String, action: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || adb::quest_app_action(&app, &package, &action))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -253,6 +284,10 @@ fn main() {
             cmd_quest_status,
             cmd_list_quest_videos,
             cmd_pull_quest_videos_temp,
+            cmd_enable_wireless_adb,
+            cmd_disconnect_wireless_adb,
+            cmd_list_quest_apps,
+            cmd_quest_app_action,
             cmd_install_apk,
             cmd_copy_latest_screenshot,
             cmd_qa_pull_todays_media,
