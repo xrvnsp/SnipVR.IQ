@@ -12,6 +12,32 @@ const state = {
   devApps: [],
 };
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatReadableDateTime(year, month1, day, hour24, min) {
+  const mName = MONTHS[Math.max(0, Math.min(11, Number(month1) - 1))] || "???";
+  const d = String(Number(day)).padStart(2, "0");
+  let h = Number(hour24);
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12;
+  if (h === 0) h = 12;
+  const hh = String(h).padStart(2, "0");
+  const mm = String(Number(min)).padStart(2, "0");
+  return `${mName} ${d}, ${year} · ${hh}:${mm} ${ampm}`;
+}
+
+function formatQuestVideoDate(filename) {
+  const m = String(filename || "").match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
+  if (!m) return null;
+  return formatReadableDateTime(m[1], m[2], m[3], m[4], m[5]);
+}
+
+function formatAndroidDate(ts) {
+  const m = String(ts || "").match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+  if (!m) return ts || "—";
+  return formatReadableDateTime(m[1], m[2], m[3], m[4], m[5]);
+}
+
 function fmtTime(sec) {
   const s = Math.max(0, Number(sec) || 0);
   const m = Math.floor(s / 60);
@@ -42,15 +68,42 @@ function hideProgress() {
 }
 
 // ------------------------------------------------------------
-// Tabs (TRIM & EXPORT, QA, DEV)
+// Tabs (TRIM & EXPORT, QA, DEV) — Zero Log RAM outside QA Tab
 // ------------------------------------------------------------
+let activeTab = "trim";
+
+async function clearQaLogsMemory() {
+  if (state.qaSessions.length > 0 || state.selectedSessionIdx !== null) {
+    state.qaSessions = [];
+    state.selectedSessionIdx = null;
+    const tbody = document.getElementById("qa-sessions-tbody");
+    if (tbody) {
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="7">Click <strong>Pull Last App Run Logs</strong> to list per-app sessions by time duration.</td></tr>`;
+    }
+    const con = document.getElementById("qa-log-console");
+    if (con) con.textContent = "Hi Sharmila, QA Tools ready.";
+    try {
+      await invoke("cmd_qa_clear_cache");
+    } catch (_) {}
+  }
+}
+
 document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", async () => {
+    const nextTab = btn.dataset.tab;
+    if (activeTab === "qa" && nextTab !== "qa") {
+      await clearQaLogsMemory();
+    }
+    activeTab = nextTab;
+
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-    if (btn.dataset.tab === "dev" && state.questStatus?.connected && state.devApps.length === 0) {
+    document.getElementById(`tab-${nextTab}`).classList.add("active");
+
+    if (nextTab === "qa" && state.questStatus?.connected && state.qaSessions.length === 0) {
+      scanAppSessions();
+    } else if (nextTab === "dev" && state.questStatus?.connected && state.devApps.length === 0) {
       refreshQuestApps();
     }
   });
@@ -468,9 +521,13 @@ document.getElementById("btn-browse-quest").addEventListener("click", async () =
     questModalItems.forEach((it, i) => {
       const row = document.createElement("label");
       row.className = "quest-item";
+      const readable = formatQuestVideoDate(it.name);
       row.innerHTML = `
         <input type="checkbox" value="${it.name}" ${i === 0 ? "checked" : ""} />
-        <span>${it.name} <span class="muted">(${it.size})</span></span>
+        <div class="quest-item-meta">
+          <div class="quest-item-date">${readable ? `${readable} <span class="muted">(${it.size})</span>` : `${it.name} <span class="muted">(${it.size})</span>`}</div>
+          ${readable ? `<div class="quest-item-sub">${it.name}</div>` : ""}
+        </div>
         ${i === 0 ? '<span class="tag-latest">[LATEST]</span>' : ""}
       `;
       listEl.appendChild(row);
@@ -709,15 +766,17 @@ function renderQuestApps() {
     const hint = document.getElementById("chk-dev-all-apps").checked
       ? "No 3rd-party apps found on Meta Quest."
       : "No matching *.skillveri.* apps found. Check <strong>Show all 3rd-party apps</strong> to list everything.";
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="3">${hint}</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4">${hint}</td></tr>`;
     return;
   }
   tbody.innerHTML = "";
   for (const app of state.devApps) {
     const tr = document.createElement("tr");
     if (app.package.toLowerCase().includes("skillveri")) tr.classList.add("skillveri-row");
+    const latestPill = app.is_latest_installed ? '<span class="tag-latest-installed">LATEST INSTALLED</span>' : "";
     tr.innerHTML = `
-      <td>${app.package}</td>
+      <td>${app.package}${latestPill}</td>
+      <td>${formatAndroidDate(app.last_update_time)}</td>
       <td><span class="state-badge ${app.is_running ? "running" : "stopped"}">${app.is_running ? "RUNNING" : "STOPPED"}</span></td>
       <td>
         <div class="app-action-group">
@@ -779,9 +838,12 @@ async function installApks(apkPaths) {
       const res = await invoke("cmd_install_apk", { apkPath: apk });
       showProgress(`✓ Installed ${fname} on Meta Quest!`, 100, false);
       appendQaConsole(`\n[APK INSTALL] ✓ ${res}`);
-      setQaStatus(`Installed ${fname}`);
+      setQaStatus(`Installed & launched ${fname}`);
       setFooter(res);
-      await message(res, { title: "APK Installed on Quest", kind: "info" });
+      if (state.devApps.length > 0) {
+        refreshQuestApps();
+      }
+      await message(res, { title: "APK Installed & Launched", kind: "info" });
     } catch (err) {
       hideProgress();
       appendQaConsole(`\n[APK INSTALL ERROR] ${fname}: ${err}`);
@@ -848,5 +910,46 @@ if (themeSelect) {
     localStorage.setItem("snipvr_theme", val);
   });
 }
+
+
+// ------------------------------------------------------------
+// Resizable Table & Cut Preview Splitter (Drag Sideways)
+// ------------------------------------------------------------
+(function initWorkspaceSplitter() {
+  const splitter = document.getElementById("workspace-splitter");
+  const preview = document.getElementById("preview-pane");
+  const workspace = document.querySelector(".workspace");
+  if (!splitter || !preview || !workspace) return;
+
+  const savedWidth = Number(localStorage.getItem("snipvr_preview_width"));
+  if (savedWidth >= 240 && savedWidth <= 900) {
+    preview.style.width = `${savedWidth}px`;
+  }
+
+  let dragging = false;
+  splitter.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    dragging = true;
+    splitter.classList.add("dragging");
+    document.body.style.cursor = "col-resize";
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const rect = workspace.getBoundingClientRect();
+    const maxW = Math.floor(rect.width * 0.68);
+    const desired = Math.max(240, Math.min(maxW, Math.round(rect.right - e.clientX)));
+    preview.style.width = `${desired}px`;
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    splitter.classList.remove("dragging");
+    document.body.style.cursor = "";
+    const w = parseInt(preview.style.width, 10);
+    if (!isNaN(w)) localStorage.setItem("snipvr_preview_width", String(w));
+  });
+})();
 
 init();

@@ -69,10 +69,10 @@
         <div class="btn-group">
           <button id="btn-add-files" class="btn btn-yellow">+ Add Video</button>
           <button id="btn-add-folder" class="btn btn-white">+ Folder</button>
-          <button id="btn-browse-quest" class="btn btn-lilac">Browse Quest</button>
-          <button id="btn-pull-latest" class="btn btn-white" disabled>Pull Latest</button>
-          <button id="btn-copy-shot" class="btn btn-cyan" disabled>Copy Screenshot</button>
-          <button id="btn-direct-save" class="btn btn-orange" disabled>Direct Pull &amp; Save</button>
+          <button id="btn-browse-quest" class="btn btn-lilac">Browse Quest Videos</button>
+          <button id="btn-pull-latest" class="btn btn-white" disabled>Pull Latest Video</button>
+          <button id="btn-copy-shot" class="btn btn-cyan" disabled>Copy Latest Screenshot</button>
+          <button id="btn-direct-save" class="btn btn-orange" disabled>Pull &#8594; Analyse &#8594; Export</button>
           <button id="btn-clear" class="btn btn-white">Clear</button>
         </div>
         <button id="btn-export-all" class="btn btn-mint">EXPORT ALL</button>
@@ -119,7 +119,9 @@
           </div>
         </section>
 
-        <aside class="preview-pane">
+        <div id="workspace-splitter" class="workspace-splitter" title="Drag left or right to resize Cut Preview"></div>
+
+        <aside class="preview-pane" id="preview-pane">
           <h3>CUT PREVIEW</h3>
           <div id="qa-warn-banner" class="qa-warn-banner hidden"></div>
 
@@ -219,7 +221,7 @@
         <!-- APK Sideloader Card -->
         <div class="dev-card">
           <div class="dev-card-title">APK SIDELOADER (DRAG &amp; DROP)</div>
-          <p class="dev-card-desc">Drop any <code>.apk</code> anywhere on SnipVR.IQ or click below to install/update/downgrade directly onto Quest (<code>adb install -r -d</code>).</p>
+          <p class="dev-card-desc">Drop any <code>.apk</code> anywhere on SnipVR.IQ or click below to install/update/downgrade (<code>adb install -r -d</code>) and <strong>auto-launch</strong> on Quest.</p>
           <div class="btn-group">
             <button id="btn-dev-apk" class="btn btn-orange">Browse &amp; Install APK</button>
           </div>
@@ -242,14 +244,15 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Installed Package</th>
+                <th>Installed Package (Latest First)</th>
+                <th>Installed / Updated</th>
                 <th>State</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody id="dev-apps-tbody">
               <tr class="empty-row">
-                <td colspan="3">Click <strong>Refresh Installed Apps</strong> to list Quest apps for Launch, Force Stop, Clear Data, or Uninstall.</td>
+                <td colspan="4">Click <strong>Refresh Installed Apps</strong> to list Quest apps (sorted by latest installed) for Launch, Force Stop, Clear Data, or Uninstall.</td>
               </tr>
             </tbody>
           </table>

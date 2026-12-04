@@ -14,7 +14,6 @@ use tauri::{AppHandle, State};
 
 struct AppState {
     temp_dir: PathBuf,
-    last_raw_logcat: Mutex<Vec<String>>,
     last_sessions: Mutex<Vec<AppLogSession>>,
 }
 
@@ -218,13 +217,49 @@ async fn cmd_qa_scan_sessions(
     .await
     .map_err(|e| format!("Task join error: {e}"))??;
 
-    if let Ok(mut g) = state.last_raw_logcat.lock() {
-        *g = raw;
+    // Write full raw logcat to temp file on disk instead of holding 16MB in RAM
+    let raw_file = state.temp_dir.join("last_raw_logcat.txt");
+    let _ = fs::write(&raw_file, raw.join("\n"));
+    drop(raw);
+
+    // Keep full session lines in Rust for saving, but send only the last 400 preview lines to WebView2
+    let mut ui_sessions = Vec::with_capacity(resp.sessions.len());
+    for s in &resp.sessions {
+        let preview_lines = if s.lines.len() > 400 {
+            s.lines[s.lines.len() - 400..].to_vec()
+        } else {
+            s.lines.clone()
+        };
+        ui_sessions.push(AppLogSession {
+            package: s.package.clone(),
+            pid: s.pid.clone(),
+            start_ts: s.start_ts.clone(),
+            end_ts: s.end_ts.clone(),
+            duration_str: s.duration_str.clone(),
+            line_count: s.line_count,
+            error_count: s.error_count,
+            is_skillveri: s.is_skillveri,
+            lines: preview_lines,
+        });
     }
+
     if let Ok(mut s) = state.last_sessions.lock() {
-        *s = resp.sessions.clone();
+        *s = resp.sessions;
     }
-    Ok(resp)
+
+    Ok(LogScanResponse {
+        sessions: ui_sessions,
+        total_buffer_lines: resp.total_buffer_lines,
+    })
+}
+
+#[tauri::command]
+fn cmd_qa_clear_cache(state: State<'_, AppState>) {
+    if let Ok(mut s) = state.last_sessions.lock() {
+        s.clear();
+        s.shrink_to_fit();
+    }
+    let _ = fs::remove_file(state.temp_dir.join("last_raw_logcat.txt"));
 }
 
 #[tauri::command]
@@ -249,16 +284,16 @@ fn cmd_qa_save_session(
 
 #[tauri::command]
 fn cmd_qa_save_full_log(state: State<'_, AppState>, export_dir: String) -> Result<String, String> {
-    let raw = state.last_raw_logcat.lock().map_err(|_| "Lock error")?;
-    if raw.is_empty() {
-        return Err("No logcat buffer loaded yet. Click 'Pull Last App Run Logs' first.".into());
+    let raw_file = state.temp_dir.join("last_raw_logcat.txt");
+    if !raw_file.is_file() {
+        return Err("No logcat buffer loaded yet. Open the QA tab or click 'Pull Last App Run Logs' first.".into());
     }
     let today = Local::now().format("%Y-%m-%d").to_string();
     let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
     let dest_dir = PathBuf::from(export_dir).join("QA").join(today).join("Logs");
     let _ = fs::create_dir_all(&dest_dir);
     let out_path = dest_dir.join(format!("full_device_logcat_{}.txt", stamp));
-    fs::write(&out_path, raw.join("\n")).map_err(|e| format!("Failed to save full log: {e}"))?;
+    fs::copy(&raw_file, &out_path).map_err(|e| format!("Failed to save full log: {e}"))?;
     Ok(out_path.to_string_lossy().to_string())
 }
 
@@ -271,7 +306,6 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             temp_dir,
-            last_raw_logcat: Mutex::new(Vec::new()),
             last_sessions: Mutex::new(Vec::new()),
         })
         .invoke_handler(tauri::generate_handler![
@@ -292,6 +326,7 @@ fn main() {
             cmd_copy_latest_screenshot,
             cmd_qa_pull_todays_media,
             cmd_qa_scan_sessions,
+            cmd_qa_clear_cache,
             cmd_qa_save_session,
             cmd_qa_save_full_log
         ])

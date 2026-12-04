@@ -4,6 +4,7 @@ use chrono::Local;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,6 +25,8 @@ pub struct QuestStatus {
 pub struct QuestAppItem {
     pub package: String,
     pub is_running: bool,
+    pub last_update_time: String,
+    pub is_latest_installed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -477,6 +480,30 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
 }
 
 
+fn get_package_update_times(app: &AppHandle) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let out = run_adb(app, &["shell", "dumpsys", "package", "packages"]).unwrap_or_default();
+    let mut current_pkg: Option<String> = None;
+    for raw in out.lines() {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("Package [") {
+            if let Some(end_idx) = rest.find(']') {
+                current_pkg = Some(rest[..end_idx].trim().to_string());
+                continue;
+            }
+        }
+        if let Some(ref pkg) = current_pkg {
+            if let Some(ts) = line.strip_prefix("lastUpdateTime=") {
+                let ts_clean = ts.trim().to_string();
+                if !ts_clean.is_empty() {
+                    map.insert(pkg.clone(), ts_clean);
+                }
+            }
+        }
+    }
+    map
+}
+
 pub fn install_apk_to_quest(app: &AppHandle, apk_path: &str) -> Result<String, String> {
     ensure_quest_connected(app)?;
     let p = Path::new(apk_path);
@@ -490,12 +517,30 @@ pub fn install_apk_to_quest(app: &AppHandle, apk_path: &str) -> Result<String, S
     // -r = replace existing app (keep data), -d = allow version downgrade for QA builds
     let out = run_adb(app, &["install", "-r", "-d", apk_path])?;
     if out.contains("Success") {
+        // Auto-launch the newly installed/updated package
+        if let Ok(apps) = list_quest_apps(app, "") {
+            if let Some(latest) = apps.first() {
+                match quest_app_action(app, &latest.package, "launch") {
+                    Ok(_) => {
+                        return Ok(format!(
+                            "Installed {} & auto-launched {} on Meta Quest!",
+                            fname, latest.package
+                        ));
+                    }
+                    Err(e) => {
+                        return Ok(format!(
+                            "Installed {} on Meta Quest! (Auto-launch skipped: {})",
+                            fname, e
+                        ));
+                    }
+                }
+            }
+        }
         Ok(format!("Installed {} on Meta Quest!", fname))
     } else {
         Ok(format!("{} -> {}", fname, out.trim()))
     }
 }
-
 
 pub fn enable_wireless_adb(app: &AppHandle) -> Result<String, String> {
     ensure_quest_connected(app)?;
@@ -521,7 +566,7 @@ pub fn disconnect_wireless_adb(app: &AppHandle) -> Result<String, String> {
 pub fn list_quest_apps(app: &AppHandle, filter_prefix: &str) -> Result<Vec<QuestAppItem>, String> {
     ensure_quest_connected(app)?;
     let out = run_adb(app, &["shell", "pm list packages -3"])?;
-    let mut pkgs: Vec<String> = out
+    let pkgs: Vec<String> = out
         .lines()
         .filter_map(|l| l.trim().strip_prefix("package:"))
         .map(|s| s.trim().to_string())
@@ -533,17 +578,35 @@ pub fn list_quest_apps(app: &AppHandle, filter_prefix: &str) -> Result<Vec<Quest
             }
         })
         .collect();
-    pkgs.sort();
 
-    // Check which ones have an active PID
+    let update_times = get_package_update_times(app);
     let ps_out = run_adb(app, &["shell", "ps -A -o NAME"]).unwrap_or_default();
-    let mut items = Vec::new();
-    for pkg in pkgs {
-        let running = ps_out.lines().any(|l| l.trim() == pkg);
-        items.push(QuestAppItem {
-            package: pkg,
-            is_running: running,
-        });
+
+    let mut items: Vec<QuestAppItem> = pkgs
+        .into_iter()
+        .map(|pkg| {
+            let running = ps_out.lines().any(|l| l.trim() == pkg);
+            let ts = update_times.get(&pkg).cloned().unwrap_or_default();
+            QuestAppItem {
+                package: pkg,
+                is_running: running,
+                last_update_time: ts,
+                is_latest_installed: false,
+            }
+        })
+        .collect();
+
+    // Sort by latest installed/updated descending, then package name ascending
+    items.sort_by(|a, b| {
+        b.last_update_time
+            .cmp(&a.last_update_time)
+            .then_with(|| a.package.cmp(&b.package))
+    });
+
+    if let Some(first) = items.first_mut() {
+        if !first.last_update_time.is_empty() {
+            first.is_latest_installed = true;
+        }
     }
     Ok(items)
 }
@@ -552,8 +615,16 @@ pub fn quest_app_action(app: &AppHandle, package: &str, action: &str) -> Result<
     ensure_quest_connected(app)?;
     match action {
         "launch" => {
-            let out = run_adb(app, &["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"])?;
-            Ok(format!("Launched {} ({})", package, out.lines().last().unwrap_or("OK").trim()))
+            let out = run_adb(app, &["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"]);
+            match out {
+                Ok(txt) if !txt.contains("No activities found") => {
+                    Ok(format!("Launched {} ({})", package, txt.lines().last().unwrap_or("OK").trim()))
+                }
+                _ => {
+                    let fb = run_adb(app, &["shell", "monkey", "-p", package, "1"])?;
+                    Ok(format!("Launched {} ({})", package, fb.lines().last().unwrap_or("OK").trim()))
+                }
+            }
         }
         "force-stop" => {
             let _ = run_adb(app, &["shell", "am", "force-stop", package])?;
