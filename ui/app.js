@@ -1,0 +1,723 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const { open, save, message, ask } = window.__TAURI__.dialog;
+
+const state = {
+  exportDir: "",
+  videos: [], // array of AnalysisResult
+  selectedPath: null,
+  questStatus: null,
+  qaSessions: [],
+  selectedSessionIdx: null,
+};
+
+function fmtTime(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const rem = (s % 60).toFixed(2).padStart(5, "0");
+  return `${String(m).padStart(2, "0")}:${rem}`;
+}
+
+function setFooter(msg) {
+  document.getElementById("footer-status").textContent = msg;
+}
+
+function showProgress(label, pct, indeterminate = false) {
+  const banner = document.getElementById("progress-banner");
+  const fill = document.getElementById("progress-fill");
+  banner.classList.remove("hidden");
+  document.getElementById("progress-label").textContent = label;
+  if (indeterminate) {
+    fill.classList.add("indeterminate");
+    fill.style.width = "100%";
+  } else {
+    fill.classList.remove("indeterminate");
+    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  }
+}
+
+function hideProgress() {
+  document.getElementById("progress-banner").classList.add("hidden");
+}
+
+// ------------------------------------------------------------
+// Tabs
+// ------------------------------------------------------------
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+  });
+});
+
+// ------------------------------------------------------------
+// Queue Rendering & Cut Preview
+// ------------------------------------------------------------
+function renderTable() {
+  const tbody = document.getElementById("video-tbody");
+  if (state.videos.length === 0) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="9">Drag &amp; drop .mp4 files/folders here, or click <strong>+ Add Video(s)</strong> / <strong>Browse Quest (USB)</strong>.</td></tr>`;
+    updateTotals();
+    clearPreview();
+    return;
+  }
+
+  tbody.innerHTML = "";
+  for (const v of state.videos) {
+    const tr = document.createElement("tr");
+    const hasWarn = v.has_metrics_overlay || v.has_audio_issue;
+    if (hasWarn) tr.classList.add("warn-row");
+    if (v.video_path === state.selectedPath) tr.classList.add("selected");
+
+    tr.innerHTML = `
+      <td title="${v.video_path}">${v.file_name}</td>
+      <td>${fmtTime(v.duration)}</td>
+      <td>${fmtTime(v.start_time)}</td>
+      <td>${fmtTime(v.end_time)}</td>
+      <td>${fmtTime(v.kept_duration)}</td>
+      <td>${fmtTime(v.trimmed_duration)}</td>
+      <td>${v.has_metrics_overlay ? "⚠ METRICS ON" : "Clean"}</td>
+      <td>${v.audio_status}</td>
+      <td>${v.status || "Ready to Export"}</td>
+    `;
+    tr.addEventListener("click", () => selectVideo(v.video_path));
+    tbody.appendChild(tr);
+  }
+  updateTotals();
+}
+
+function updateTotals() {
+  const orig = state.videos.reduce((a, v) => a + (v.duration || 0), 0);
+  const kept = state.videos.reduce((a, v) => a + (v.kept_duration || 0), 0);
+  const rem = Math.max(0, orig - kept);
+  document.getElementById("totals-bar").textContent =
+    `Total Original: ${fmtTime(orig)}   |   Trimmed Total Duration: ${fmtTime(kept)}   |   Removed: ${fmtTime(rem)}`;
+}
+
+function clearPreview() {
+  document.getElementById("qa-warn-banner").classList.add("hidden");
+  for (const id of ["start-thumb-img", "end-thumb-img"]) {
+    const img = document.getElementById(id);
+    img.src = "";
+    img.classList.add("hidden");
+    img.nextElementSibling.classList.remove("hidden");
+  }
+  document.getElementById("inp-start").value = "";
+  document.getElementById("inp-end").value = "";
+}
+
+function selectVideo(path) {
+  state.selectedPath = path;
+  renderTable();
+  const v = state.videos.find((x) => x.video_path === path);
+  if (!v) return;
+
+  const warns = [];
+  if (v.has_metrics_overlay) warns.push("⚠ OVR Metrics overlay detected throughout video!");
+  if (v.has_audio_issue) warns.push(`⚠ Audio issue: ${v.audio_status} (check headset mic/audio)`);
+  const warnEl = document.getElementById("qa-warn-banner");
+  if (warns.length) {
+    warnEl.textContent = warns.join("\n");
+    warnEl.classList.remove("hidden");
+  } else {
+    warnEl.classList.add("hidden");
+  }
+
+  setThumb("start-thumb-img", v.start_thumb_b64);
+  setThumb("end-thumb-img", v.end_thumb_b64);
+  document.getElementById("inp-start").value = v.start_time.toFixed(2);
+  document.getElementById("inp-end").value = v.end_time.toFixed(2);
+}
+
+function setThumb(imgId, b64) {
+  const img = document.getElementById(imgId);
+  const ph = img.nextElementSibling;
+  if (b64) {
+    img.src = b64;
+    img.classList.remove("hidden");
+    ph.classList.add("hidden");
+  } else {
+    img.src = "";
+    img.classList.add("hidden");
+    ph.classList.remove("hidden");
+  }
+}
+
+// Lightbox
+function openLightbox(title, src) {
+  if (!src) return;
+  document.getElementById("lightbox-title").textContent = title;
+  document.getElementById("lightbox-img").src = src;
+  document.getElementById("lightbox").classList.remove("hidden");
+}
+
+document.getElementById("start-thumb-box").addEventListener("click", () => {
+  const img = document.getElementById("start-thumb-img");
+  if (!img.classList.contains("hidden")) openLightbox("Start Frame Preview", img.src);
+});
+document.getElementById("end-thumb-box").addEventListener("click", () => {
+  const img = document.getElementById("end-thumb-img");
+  if (!img.classList.contains("hidden")) openLightbox("End Frame Preview (Before Black Fade)", img.src);
+});
+document.getElementById("lightbox-close").addEventListener("click", () => {
+  document.getElementById("lightbox").classList.add("hidden");
+});
+document.querySelector("#lightbox .modal-backdrop").addEventListener("click", () => {
+  document.getElementById("lightbox").classList.add("hidden");
+});
+
+// ------------------------------------------------------------
+// Enqueue & Auto-Analyze
+// ------------------------------------------------------------
+async function enqueueAndAnalyze(rawPaths, autoSelectFirst = true) {
+  const expanded = await invoke("expand_video_paths", { paths: rawPaths });
+  const fresh = expanded.filter((p) => !state.videos.some((v) => v.video_path === p));
+  if (fresh.length === 0) return [];
+
+  const results = [];
+  for (let i = 0; i < fresh.length; i++) {
+    const p = fresh[i];
+    showProgress(`Analyzing (${i + 1}/${fresh.length})...`, (i / fresh.length) * 100);
+    try {
+      const res = await invoke("cmd_analyze_video", { videoPath: p });
+      res.status = "Ready to Export";
+      state.videos.push(res);
+      results.push(res);
+      if (autoSelectFirst && !state.selectedPath) {
+        selectVideo(res.video_path);
+      } else {
+        renderTable();
+      }
+    } catch (err) {
+      await message(`Failed to analyze ${p}:\n${err}`, { title: "Analysis Error", kind: "error" });
+    }
+  }
+  hideProgress();
+
+  if (results.length > 0) {
+    if (!state.selectedPath) selectVideo(results[0].video_path);
+    const metricsWarns = results.filter((r) => r.has_metrics_overlay).map((r) => r.file_name);
+    const audioWarns = results.filter((r) => r.has_audio_issue).map((r) => `${r.file_name} (${r.audio_status})`);
+    const warnParts = [];
+    if (metricsWarns.length) warnParts.push(`⚠ OVR Metrics overlay:\n• ${metricsWarns.join("\n• ")}`);
+    if (audioWarns.length) warnParts.push(`⚠ Audio issue:\n• ${audioWarns.join("\n• ")}`);
+    setFooter(`Analyzed ${results.length} video(s). Click any preview image to enlarge.`);
+    if (warnParts.length) {
+      await message(`Finished analyzing ${results.length} video(s).\n\n${warnParts.join("\n\n")}`, {
+        title: "Analysis Finished — QA Warnings",
+        kind: "warning",
+      });
+    }
+  }
+  return results;
+}
+
+// ------------------------------------------------------------
+// Trim & Export Actions
+// ------------------------------------------------------------
+document.getElementById("btn-add-files").addEventListener("click", async () => {
+  const picked = await open({
+    multiple: true,
+    filters: [{ name: "Videos", extensions: ["mp4", "mov", "mkv", "avi"] }],
+  });
+  if (!picked) return;
+  const arr = Array.isArray(picked) ? picked : [picked];
+  await enqueueAndAnalyze(arr);
+});
+
+document.getElementById("btn-add-folder").addEventListener("click", async () => {
+  const dir = await open({ directory: true });
+  if (dir) await enqueueAndAnalyze([dir]);
+});
+
+document.getElementById("btn-clear").addEventListener("click", () => {
+  state.videos = [];
+  state.selectedPath = null;
+  renderTable();
+  setFooter("Queue cleared.");
+});
+
+document.getElementById("btn-change-dir").addEventListener("click", async () => {
+  const dir = await open({ directory: true, defaultPath: state.exportDir });
+  if (dir) {
+    state.exportDir = dir;
+    document.getElementById("export-dir-label").textContent = dir;
+  }
+});
+
+document.getElementById("btn-open-dir").addEventListener("click", async () => {
+  await invoke("open_folder", { path: state.exportDir });
+});
+
+document.getElementById("btn-apply-override").addEventListener("click", async () => {
+  const v = state.videos.find((x) => x.video_path === state.selectedPath);
+  if (!v) return;
+  const s = parseFloat(document.getElementById("inp-start").value);
+  const e = parseFloat(document.getElementById("inp-end").value);
+  if (isNaN(s) || isNaN(e) || s < 0 || e <= s || e > v.duration + 0.5) return;
+
+  v.start_time = Math.round(s * 100) / 100;
+  v.end_time = Math.round(Math.min(e, v.duration) * 100) / 100;
+  v.kept_duration = Math.max(0, v.end_time - v.start_time);
+  v.trimmed_duration = Math.max(0, v.duration - v.kept_duration);
+  v.status = "Adjusted";
+  v.start_thumb_b64 = await invoke("cmd_get_frame_thumb", { videoPath: v.video_path, timeSec: v.start_time });
+  v.end_thumb_b64 = await invoke("cmd_get_frame_thumb", { videoPath: v.video_path, timeSec: Math.max(0, v.end_time - 0.1) });
+  selectVideo(v.video_path);
+});
+
+async function exportSingleVideo(v) {
+  const baseName = v.file_name.replace(/\.[^.]+$/, "");
+  const outPath = await save({
+    title: `Save Trimmed Video As (${v.file_name})`,
+    defaultPath: `${state.exportDir}\\${baseName}_trimmed.mp4`,
+    filters: [{ name: "MP4 Video", extensions: ["mp4"] }],
+  });
+  if (!outPath) return false;
+
+  v.status = "Exporting...";
+  renderTable();
+  showProgress(`Exporting ${baseName}_trimmed.mp4 — 0%`, 0);
+  try {
+    await invoke("cmd_trim_video", {
+      inputPath: v.video_path,
+      outputPath: outPath,
+      startSec: v.start_time,
+      endSec: v.end_time,
+    });
+    v.status = "Exported";
+    renderTable();
+    hideProgress();
+    setFooter(`Saved to ${outPath}`);
+    await message(`Saved trimmed video to:\n${outPath}`, { title: "Export Complete", kind: "info" });
+    return true;
+  } catch (err) {
+    v.status = "Export Error";
+    renderTable();
+    hideProgress();
+    await message(`Export failed:\n${err}`, { title: "Export Error", kind: "error" });
+    return false;
+  }
+}
+
+document.getElementById("btn-export-selected").addEventListener("click", async () => {
+  const v = state.videos.find((x) => x.video_path === state.selectedPath);
+  if (!v) {
+    await message("Select a video in the list first.", { title: "Select a Video" });
+    return;
+  }
+  await exportSingleVideo(v);
+});
+
+document.getElementById("btn-export-all").addEventListener("click", async () => {
+  if (state.videos.length === 0) {
+    await message("Add at least one video first.", { title: "No Videos" });
+    return;
+  }
+  if (state.videos.length === 1) {
+    await exportSingleVideo(state.videos[0]);
+    return;
+  }
+  const askEach = await ask(
+    "Choose a custom filename for each video?\n\nYes = Ask filename for each\nNo = Auto-name all in Export Folder",
+    { title: "Export Filenames" }
+  );
+  let exported = 0;
+  for (const v of state.videos) {
+    if (askEach) {
+      if (await exportSingleVideo(v)) exported++;
+    } else {
+      const baseName = v.file_name.replace(/\.[^.]+$/, "");
+      const outPath = `${state.exportDir}\\${baseName}_trimmed.mp4`;
+      v.status = "Exporting...";
+      renderTable();
+      showProgress(`Exporting ${baseName}_trimmed.mp4...`, 0);
+      try {
+        await invoke("cmd_trim_video", {
+          inputPath: v.video_path,
+          outputPath: outPath,
+          startSec: v.start_time,
+          endSec: v.end_time,
+        });
+        v.status = "Exported";
+        exported++;
+      } catch (err) {
+        v.status = "Export Error";
+      }
+      renderTable();
+    }
+  }
+  hideProgress();
+  if (!askEach && exported > 0) {
+    await message(`Exported ${exported} video(s) to:\n${state.exportDir}`, { title: "Export Complete" });
+  }
+});
+
+// ------------------------------------------------------------
+// Quest USB Live Status, Browser, Screenshot & Direct Save
+// ------------------------------------------------------------
+async function refreshQuestStatus() {
+  const info = await invoke("cmd_quest_status");
+  state.questStatus = info;
+  const lbl = document.getElementById("quest-status-text");
+  const btnLatest = document.getElementById("btn-pull-latest");
+  const btnShot = document.getElementById("btn-copy-shot");
+  const btnDirect = document.getElementById("btn-direct-save");
+
+  if (info.connected) {
+    const latest = info.latest_video || "None found";
+    lbl.textContent = `● Quest Connected  |  Last in Oculus > VideoShots (${info.total_videos}): ${latest}`;
+    lbl.classList.add("connected");
+    btnLatest.disabled = !info.latest_video;
+    btnDirect.disabled = !info.latest_video;
+    btnShot.disabled = false;
+  } else {
+    lbl.textContent = "○ Quest Not Detected over USB (connect USB & allow debugging inside headset)";
+    lbl.classList.remove("connected");
+    btnLatest.disabled = true;
+    btnDirect.disabled = true;
+    btnShot.disabled = true;
+  }
+}
+
+document.getElementById("btn-refresh-quest").addEventListener("click", refreshQuestStatus);
+
+document.getElementById("btn-pull-latest").addEventListener("click", async () => {
+  if (!state.questStatus?.latest_video) return;
+  showProgress(`Loading latest video: ${state.questStatus.latest_video}...`, 30);
+  try {
+    const paths = await invoke("cmd_pull_quest_videos_temp", { filenames: [state.questStatus.latest_video] });
+    hideProgress();
+    if (paths.length) await enqueueAndAnalyze(paths);
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Quest USB Error", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-copy-shot").addEventListener("click", async () => {
+  showProgress("Pulling latest Quest screenshot to clipboard...", 50);
+  try {
+    const fname = await invoke("cmd_copy_latest_screenshot");
+    hideProgress();
+    setFooter(`Copied ${fname} to clipboard — press Ctrl+V to paste!`);
+    await message(`Latest Quest screenshot copied to clipboard:\n${fname}\n\nPress Ctrl+V to paste anywhere!`, {
+      title: "Screenshot Copied",
+    });
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Copy Screenshot Failed", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-direct-save").addEventListener("click", async () => {
+  if (!state.questStatus?.latest_video) return;
+  showProgress(`Direct Pull: Loading ${state.questStatus.latest_video}...`, 20);
+  try {
+    const paths = await invoke("cmd_pull_quest_videos_temp", { filenames: [state.questStatus.latest_video] });
+    if (!paths.length) {
+      hideProgress();
+      return;
+    }
+    const analyzed = await enqueueAndAnalyze(paths, true);
+    if (analyzed.length) {
+      selectVideo(analyzed[0].video_path);
+      await exportSingleVideo(analyzed[0]);
+    }
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Direct Pull & Save Failed", kind: "warning" });
+  }
+});
+
+// Browse Quest Modal (no copy until user picks)
+let questModalItems = [];
+document.getElementById("btn-browse-quest").addEventListener("click", async () => {
+  showProgress("Listing Quest Oculus > VideoShots (no files copied)...", 40);
+  try {
+    questModalItems = await invoke("cmd_list_quest_videos");
+    hideProgress();
+    if (!questModalItems.length) {
+      await message("No .mp4 videos found in /sdcard/Oculus/VideoShots.", { title: "Quest VideoShots" });
+      return;
+    }
+    const listEl = document.getElementById("quest-video-list");
+    listEl.innerHTML = "";
+    questModalItems.forEach((it, i) => {
+      const row = document.createElement("label");
+      row.className = "quest-item";
+      row.innerHTML = `
+        <input type="checkbox" value="${it.name}" ${i === 0 ? "checked" : ""} />
+        <span>${it.name} <span class="muted">(${it.size})</span></span>
+        ${i === 0 ? '<span class="tag-latest">[LATEST]</span>' : ""}
+      `;
+      listEl.appendChild(row);
+    });
+    document.getElementById("quest-modal").classList.remove("hidden");
+  } catch (err) {
+    hideProgress();
+    await message(String(err), { title: "Quest USB", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-qm-cancel").addEventListener("click", () => {
+  document.getElementById("quest-modal").classList.add("hidden");
+});
+document.querySelector("#quest-modal .modal-backdrop").addEventListener("click", () => {
+  document.getElementById("quest-modal").classList.add("hidden");
+});
+document.getElementById("btn-qm-latest").addEventListener("click", async () => {
+  document.getElementById("quest-modal").classList.add("hidden");
+  if (!questModalItems.length) return;
+  showProgress(`Loading ${questModalItems[0].name} (temp only)...`, 40);
+  const paths = await invoke("cmd_pull_quest_videos_temp", { filenames: [questModalItems[0].name] });
+  hideProgress();
+  if (paths.length) await enqueueAndAnalyze(paths);
+});
+document.getElementById("btn-qm-load").addEventListener("click", async () => {
+  const checked = Array.from(document.querySelectorAll("#quest-video-list input:checked")).map((c) => c.value);
+  document.getElementById("quest-modal").classList.add("hidden");
+  if (!checked.length) return;
+  showProgress(`Loading ${checked.length} video(s) from Quest (temp only)...`, 40);
+  const paths = await invoke("cmd_pull_quest_videos_temp", { filenames: checked });
+  hideProgress();
+  if (paths.length) await enqueueAndAnalyze(paths);
+});
+
+// ------------------------------------------------------------
+// QA TAB (Sharmila's QA Tools + App Run Sessions Picker)
+// ------------------------------------------------------------
+function setQaStatus(msg) {
+  document.getElementById("qa-status-label").textContent = msg;
+}
+
+function appendQaConsole(msg) {
+  const el = document.getElementById("qa-log-console");
+  el.textContent += "\n" + msg;
+  el.scrollTop = el.scrollHeight;
+}
+
+document.getElementById("btn-qa-open").addEventListener("click", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  await invoke("open_folder", { path: `${state.exportDir}\\QA\\${today}` });
+});
+
+document.getElementById("btn-qa-shots").addEventListener("click", async () => {
+  setQaStatus("Pulling today's screenshots...");
+  try {
+    const pulled = await invoke("cmd_qa_pull_todays_media", { mediaType: "screenshots", exportDir: state.exportDir });
+    if (pulled.length) {
+      setQaStatus(`Pulled ${pulled.length} screenshot(s) from today`);
+      appendQaConsole(`\n=== Pulled ${pulled.length} screenshot(s) ===\n` + pulled.join("\n"));
+      await message(`Pulled ${pulled.length} screenshot(s) from today!`, { title: "QA Screenshots" });
+    } else {
+      setQaStatus("No screenshots found for today");
+      await message("No screenshots from today were found in /sdcard/Oculus/Screenshots.", { title: "QA Screenshots" });
+    }
+  } catch (err) {
+    setQaStatus("Quest USB Error");
+    await message(String(err), { title: "QA Screenshots Error", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-qa-vids").addEventListener("click", async () => {
+  setQaStatus("Pulling today's videos...");
+  try {
+    const pulled = await invoke("cmd_qa_pull_todays_media", { mediaType: "videos", exportDir: state.exportDir });
+    if (pulled.length) {
+      setQaStatus(`Pulled ${pulled.length} video(s) from today`);
+      appendQaConsole(`\n=== Pulled ${pulled.length} video(s) ===\n` + pulled.join("\n"));
+      const loadNow = await ask(`Pulled ${pulled.length} video(s) from today.\n\nLoad them into Trim & Export now?`, {
+        title: "QA Videos Pulled",
+      });
+      if (loadNow) {
+        document.querySelector('.tab-btn[data-tab="trim"]').click();
+        await enqueueAndAnalyze(pulled);
+      }
+    } else {
+      setQaStatus("No videos found for today");
+      await message("No videos from today were found in /sdcard/Oculus/VideoShots.", { title: "QA Videos" });
+    }
+  } catch (err) {
+    setQaStatus("Quest USB Error");
+    await message(String(err), { title: "QA Videos Error", kind: "warning" });
+  }
+});
+
+async function scanAppSessions() {
+  const includeSys = document.getElementById("chk-show-sys").checked;
+  setQaStatus("Scanning Quest logcat for app sessions...");
+  try {
+    const resp = await invoke("cmd_qa_scan_sessions", { includeSystem: includeSys });
+    state.qaSessions = resp.sessions || [];
+    state.selectedSessionIdx = null;
+    renderQaSessions();
+    setQaStatus(`Found ${state.qaSessions.length} app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
+  } catch (err) {
+    setQaStatus("Quest USB Error");
+    await message(String(err), { title: "QA Logs Error", kind: "warning" });
+  }
+}
+
+function renderQaSessions() {
+  const tbody = document.getElementById("qa-sessions-tbody");
+  if (!state.qaSessions.length) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="7">No app sessions found. Try checking <strong>Show system apps</strong> or click <strong>Save Full Device Log</strong>.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = "";
+  state.qaSessions.forEach((s, idx) => {
+    const tr = document.createElement("tr");
+    if (s.error_count > 0) tr.classList.add("warn-row");
+    else if (s.is_skillveri) tr.classList.add("skillveri-row");
+    if (idx === state.selectedSessionIdx) tr.classList.add("selected");
+    tr.innerHTML = `
+      <td>${s.package}</td>
+      <td>${s.start_ts}</td>
+      <td>${s.end_ts}</td>
+      <td>${s.duration_str}</td>
+      <td>${s.pid}</td>
+      <td>${s.line_count}</td>
+      <td>${s.error_count}</td>
+    `;
+    tr.addEventListener("click", () => selectQaSession(idx));
+    tbody.appendChild(tr);
+  });
+  if (state.selectedSessionIdx === null && state.qaSessions.length > 0) {
+    selectQaSession(0);
+  }
+}
+
+function selectQaSession(idx) {
+  state.selectedSessionIdx = idx;
+  renderQaSessions();
+  const s = state.qaSessions[idx];
+  if (!s) return;
+  const el = document.getElementById("qa-log-console");
+  el.textContent =
+    `=== ${s.package} (PID ${s.pid}) | ${s.start_ts} -> ${s.end_ts} (${s.duration_str}) | ${s.line_count} lines | ${s.error_count} errors ===\n\n` +
+    s.lines.slice(-400).join("\n");
+  el.scrollTop = el.scrollHeight;
+}
+
+document.getElementById("btn-qa-logs").addEventListener("click", scanAppSessions);
+document.getElementById("chk-show-sys").addEventListener("change", () => {
+  if (state.qaSessions.length > 0) scanAppSessions();
+});
+
+document.getElementById("btn-qa-save-sess").addEventListener("click", async () => {
+  if (state.selectedSessionIdx === null || !state.qaSessions[state.selectedSessionIdx]) {
+    await message("Click 'Pull Last App Run Logs' first and select a session row.", { title: "Select a Session" });
+    return;
+  }
+  const s = state.qaSessions[state.selectedSessionIdx];
+  const today = new Date().toISOString().slice(0, 10);
+  const safePkg = s.package.replace(/[^A-Za-z0-9._-]/g, "_");
+  const safeTs = s.start_ts.replace(/[^A-Za-z0-9]/g, "_");
+  const outPath = await save({
+    title: "Save App Session Log As",
+    defaultPath: `${state.exportDir}\\QA\\${today}\\Logs\\${safePkg}_${safeTs}_PID${s.pid}.txt`,
+    filters: [{ name: "Text Log", extensions: ["txt", "log"] }],
+  });
+  if (!outPath) return;
+  const count = await invoke("cmd_qa_save_session", { sessionIndex: state.selectedSessionIdx, outputPath: outPath });
+  setQaStatus(`Saved ${count.toLocaleString()} lines`);
+  await message(`Saved ${count.toLocaleString()} log line(s) to:\n${outPath}`, { title: "Session Log Saved" });
+});
+
+document.getElementById("btn-qa-save-full").addEventListener("click", async () => {
+  try {
+    const outPath = await invoke("cmd_qa_save_full_log", { exportDir: state.exportDir });
+    setQaStatus("Saved full device logcat");
+    await message(`Saved full device logcat to:\n${outPath}`, { title: "Full Log Saved" });
+  } catch (err) {
+    await message(String(err), { title: "Full Log Error", kind: "warning" });
+  }
+});
+
+// ------------------------------------------------------------
+// Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
+// ------------------------------------------------------------
+async function init() {
+  state.exportDir = await invoke("get_default_export_dir");
+  document.getElementById("export-dir-label").textContent = state.exportDir;
+
+  await listen("progress", (ev) => {
+    const { label, percent } = ev.payload;
+    showProgress(label, percent);
+  });
+
+  // Native Tauri v2 Drag-and-Drop (zero crashes on Win64!)
+  const dz = document.getElementById("drop-zone");
+  await listen("tauri://drag-enter", () => dz.classList.add("drag-over"));
+  await listen("tauri://drag-leave", () => dz.classList.remove("drag-over"));
+  await listen("tauri://drag-drop", async (ev) => {
+    dz.classList.remove("drag-over");
+    const paths = ev.payload?.paths || [];
+    if (!paths.length) return;
+    const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
+    const rest = paths.filter((p) => !p.toLowerCase().endsWith(".apk"));
+    if (apks.length) await installApks(apks);
+    if (rest.length) await enqueueAndAnalyze(rest);
+  });
+
+  await refreshQuestStatus();
+  setInterval(refreshQuestStatus, 8000);
+}
+
+
+async function installApks(apkPaths) {
+  for (let i = 0; i < apkPaths.length; i++) {
+    const apk = apkPaths[i];
+    const fname = apk.split(/[\\/]/).pop();
+    showProgress(`Installing APK (${i + 1}/${apkPaths.length}): ${fname} -> Meta Quest...`, 100, true);
+    setQaStatus(`Installing ${fname}...`);
+    try {
+      const res = await invoke("cmd_install_apk", { apkPath: apk });
+      showProgress(`✓ Installed ${fname} on Meta Quest!`, 100, false);
+      appendQaConsole(`\n[APK INSTALL] ✓ ${res}`);
+      setQaStatus(`Installed ${fname}`);
+      setFooter(res);
+      await message(res, { title: "APK Installed on Quest", kind: "info" });
+    } catch (err) {
+      hideProgress();
+      appendQaConsole(`\n[APK INSTALL ERROR] ${fname}: ${err}`);
+      setQaStatus("APK Install Failed");
+      await message(`Failed to install ${fname}:\n${err}`, { title: "APK Install Failed", kind: "error" });
+    }
+  }
+  hideProgress();
+}
+
+async function pickAndInstallApk() {
+  const picked = await open({
+    multiple: true,
+    filters: [{ name: "Android APK", extensions: ["apk"] }],
+  });
+  if (!picked) return;
+  const arr = Array.isArray(picked) ? picked : [picked];
+  await installApks(arr);
+}
+
+document.getElementById("btn-install-apk-top").addEventListener("click", pickAndInstallApk);
+document.getElementById("btn-qa-apk").addEventListener("click", pickAndInstallApk);
+
+
+// ------------------------------------------------------------
+// 5 Neo-Brutalist Themes (3 Dark + 2 Light, saved to localStorage)
+// ------------------------------------------------------------
+const themeSelect = document.getElementById("theme-select");
+const savedTheme = localStorage.getItem("snipvr_theme") || "cyber-dark";
+document.documentElement.setAttribute("data-theme", savedTheme);
+if (themeSelect) {
+  themeSelect.value = savedTheme;
+  themeSelect.addEventListener("change", () => {
+    const val = themeSelect.value;
+    document.documentElement.setAttribute("data-theme", val);
+    localStorage.setItem("snipvr_theme", val);
+  });
+}
+
+init();

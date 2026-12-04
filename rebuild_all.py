@@ -10,11 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PUSHER_HTML = ROOT / "Push_To_GitHub_S24_Ultra.html"
-ZIP_OUT = ROOT / "SnipVR.IQ.zip"
+ZIP_OUT = ROOT / "SnipVR.IQ_Rust_Tauri_Windows.zip"
 
-EXCLUDE_DIRS = {".venv", "venv", "dist", "build", "python_runtime", "__pycache__", ".git", "ffmpeg_tmp", "platform_tools", "platform_tools_tmp"}
-EXCLUDE_FILES = {".DS_Store", "SnipVR.IQ.zip", "VR_Auto_Trimmer_Windows.zip", "passwords.json"}
-EXCLUDE_EXTS = {".pyc", ".pyo"}
+EXCLUDE_DIRS = {"target", "dist", "binaries", "node_modules", "__pycache__", ".git", "ffmpeg_tmp", "platform_tools_tmp"}
+EXCLUDE_FILES = {".DS_Store", "SnipVR.IQ_Rust_Tauri_Windows.zip", "SnipVR.IQ.zip", "passwords.json", "Cargo.lock"}
+EXCLUDE_EXTS = {".pyc", ".pyo", ".exe", ".msi", ".dll"}
 
 
 def collect_files() -> dict[str, str]:
@@ -36,10 +36,8 @@ def main() -> None:
         commit_msg = " ".join(sys.argv[1:]).strip()
     else:
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-        commit_msg = f"Release SnipVR.IQ ({stamp})"
+        commit_msg = f"Release SnipVR.IQ Rust/Tauri ({stamp})"
 
-    # 1. Embed tracked files & commit message into Push_To_GitHub_S24_Ultra.html
-    # (Exclude Push_To_GitHub_S24_Ultra.html itself from EMBEDDED_FILES to avoid self-recursion)
     embedded = {k: v for k, v in collect_files().items() if k != "Push_To_GitHub_S24_Ultra.html"}
     html_text = PUSHER_HTML.read_text(encoding="utf-8")
 
@@ -52,7 +50,7 @@ def main() -> None:
         flags=re.DOTALL,
     )
     if n1 != 1:
-        raise RuntimeError("Could not locate EMBEDDED_FILES placeholder in Push_To_GitHub_S24_Ultra.html")
+        raise RuntimeError("Could not locate EMBEDDED_FILES in Push_To_GitHub_S24_Ultra.html")
 
     escaped_msg = html.escape(commit_msg)
     html_text, n2 = re.subn(
@@ -63,15 +61,14 @@ def main() -> None:
         flags=re.DOTALL,
     )
     if n2 != 1:
-        raise RuntimeError("Could not locate <textarea id=\"commit-msg\"> in Push_To_GitHub_S24_Ultra.html")
+        raise RuntimeError("Could not locate commit-msg textarea in Push_To_GitHub_S24_Ultra.html")
 
     PUSHER_HTML.write_text(html_text, encoding="utf-8")
 
-    # 2. Rebuild companion release archive (includes Push_To_GitHub_S24_Ultra.html)
-    all_release_files = collect_files()
+    all_files = collect_files()
     with zipfile.ZipFile(ZIP_OUT, "w", zipfile.ZIP_DEFLATED) as zf:
-        for rel in sorted(all_release_files):
-            zf.write(ROOT / rel, arcname=f"SnipVR.IQ/{rel}")
+        for rel in sorted(all_files):
+            zf.write(ROOT / rel, arcname=f"SnipVR.IQ_Rust_Tauri/{rel}")
 
     print(f"Embedded {len(embedded)} file(s) into {PUSHER_HTML.name}")
     print(f"Commit message: {commit_msg}")

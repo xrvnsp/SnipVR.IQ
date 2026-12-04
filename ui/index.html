@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SnipVR.IQ</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand-left">
+        <img src="app_icon.png" alt="SnipVR.IQ" class="brand-icon" />
+        <div>
+          <div class="brand-title">SnipVR.IQ <span class="badge-rust">RUST + TAURI</span></div>
+          <div class="brand-tagline">
+            Built for developers <span class="heart">♥</span> who magically become "video editors" every Friday at 5 PM because the client asked for a quick demo.
+          </div>
+        </div>
+      </div>
+      <div class="brand-right">
+        <div class="theme-row">
+          <select id="theme-select" class="theme-select" title="Switch Theme">
+            <option value="cyber-dark">Dark: Cyber Void</option>
+            <option value="terminal-dark">Dark: Midnight Terminal</option>
+            <option value="synth-dark">Dark: Synthwave Brutal</option>
+            <option value="cream-light">Light: Cream Brutal</option>
+            <option value="swiss-light">Light: Swiss Studio</option>
+          </select>
+          <div class="pill-ready">STRICT 3-DOT &amp; BLACK-FADE</div>
+        </div>
+        <div class="made-by">MADE BY SP</div>
+      </div>
+    </header>
+
+    <!-- Tab Bar -->
+    <nav class="tab-bar">
+      <button class="tab-btn active" data-tab="trim">TRIM &amp; EXPORT</button>
+      <button class="tab-btn" data-tab="qa">QA &amp; APK</button>
+    </nav>
+
+    <!-- Global Live Animated Progress Banner (visible across all tabs) -->
+    <div id="progress-banner" class="progress-banner global-banner hidden">
+      <div class="spinner"></div>
+      <span id="progress-label" class="progress-label">Working...</span>
+      <div class="progress-track">
+        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- TAB 1: TRIM & EXPORT -->
+    <main id="tab-trim" class="tab-pane active">
+      <div class="toolbar">
+        <div class="btn-group">
+          <button id="btn-add-files" class="btn btn-yellow">+ Add Video(s)</button>
+          <button id="btn-add-folder" class="btn btn-white">+ Add Folder</button>
+          <button id="btn-clear" class="btn btn-white">Clear</button>
+          <button id="btn-browse-quest" class="btn btn-lilac">Browse Quest (USB)</button>
+          <button id="btn-install-apk-top" class="btn btn-orange">Install APK</button>
+        </div>
+        <button id="btn-export-all" class="btn btn-mint">AUTO-TRIM &amp; EXPORT ALL</button>
+      </div>
+
+      <!-- Export Destination Bar -->
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="label-muted">EXPORT FOLDER:</span>
+          <span id="export-dir-label" class="path-text">...</span>
+          <button id="btn-change-dir" class="btn btn-sm btn-white">Change...</button>
+          <button id="btn-open-dir" class="btn btn-sm btn-white">Open Folder</button>
+        </div>
+        <button id="btn-export-selected" class="btn btn-sm btn-cyan">Export Selected As...</button>
+      </div>
+
+      <!-- Live Quest USB Bar -->
+      <div class="quest-bar">
+        <div id="quest-status-text" class="quest-status">○ Checking Meta Quest over USB...</div>
+        <div class="btn-group">
+          <button id="btn-refresh-quest" class="btn btn-sm btn-white">Refresh Quest</button>
+          <button id="btn-pull-latest" class="btn btn-sm btn-lilac" disabled>Pull Latest Video</button>
+          <button id="btn-copy-shot" class="btn btn-sm btn-cyan" disabled>Copy Latest Screenshot</button>
+          <button id="btn-direct-save" class="btn btn-sm btn-mint" disabled>Direct Pull, Analyze &amp; Save</button>
+        </div>
+      </div>
+
+
+
+      <!-- Split Workspace: Table + Cut Preview -->
+      <div class="workspace">
+        <section class="table-pane">
+          <div class="table-wrap" id="drop-zone">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Video File</th>
+                  <th>Original</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Kept</th>
+                  <th>Trimmed</th>
+                  <th>Metrics</th>
+                  <th>Audio</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="video-tbody">
+                <tr class="empty-row">
+                  <td colspan="9">DRAG &amp; DROP <strong>.MP4</strong> VIDEOS/FOLDERS TO TRIM — OR DROP ANY <strong>.APK</strong> ANYWHERE TO INSTALL TO QUEST!</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="totals-bar" class="totals-bar">
+            TOTAL ORIGINAL: 00:00.00 &nbsp;|&nbsp; TRIMMED TOTAL DURATION: 00:00.00 &nbsp;|&nbsp; REMOVED: 00:00.00
+          </div>
+        </section>
+
+        <aside class="preview-pane">
+          <h3>CUT PREVIEW</h3>
+          <div id="qa-warn-banner" class="qa-warn-banner hidden"></div>
+
+          <div class="thumb-block">
+            <div class="thumb-label">START FRAME (CLICK TO ENLARGE)</div>
+            <div class="thumb-box" id="start-thumb-box">
+              <img id="start-thumb-img" alt="Start frame" class="hidden" />
+              <span class="thumb-placeholder">NO PREVIEW</span>
+            </div>
+          </div>
+
+          <div class="thumb-block">
+            <div class="thumb-label">END FRAME (CLICK TO ENLARGE)</div>
+            <div class="thumb-box" id="end-thumb-box">
+              <img id="end-thumb-img" alt="End frame" class="hidden" />
+              <span class="thumb-placeholder">NO PREVIEW</span>
+            </div>
+          </div>
+
+          <div class="manual-override">
+            <label>START (s)<input id="inp-start" type="number" step="0.1" min="0" /></label>
+            <label>END (s)<input id="inp-end" type="number" step="0.1" min="0" /></label>
+            <button id="btn-apply-override" class="btn btn-sm btn-yellow">SET</button>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- TAB 2: QA & APK -->
+    <main id="tab-qa" class="tab-pane">
+      <div class="toolbar">
+        <div class="btn-group">
+          <button id="btn-qa-shots" class="btn btn-cyan">Pull Today's Screenshots</button>
+          <button id="btn-qa-vids" class="btn btn-lilac">Pull Today's Videos</button>
+          <button id="btn-qa-logs" class="btn btn-mint">Pull Last App Run Logs</button>
+          <button id="btn-qa-apk" class="btn btn-orange">Install APK (USB)</button>
+        </div>
+        <button id="btn-qa-open" class="btn btn-white">Open QA Folder</button>
+      </div>
+
+      <!-- APK Drag & Drop Strip -->
+      <div id="apk-drop-box" class="apk-drop-box">
+        <strong>📦 APK INSTALLER DROP ZONE:</strong> Drag &amp; drop any <code>.apk</code> file anywhere on SnipVR.IQ (or click <strong>Install APK</strong>) to sideload directly onto your USB-connected Meta Quest (<code>adb install -r -d</code>).
+      </div>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <label class="chk-label">
+            <input type="checkbox" id="chk-show-sys" /> Show system apps
+          </label>
+          <button id="btn-qa-save-sess" class="btn btn-sm btn-yellow">Save Selected Session Log</button>
+          <button id="btn-qa-save-full" class="btn btn-sm btn-white">Save Full Device Log</button>
+        </div>
+        <div id="qa-status-label" class="qa-greeting">Hi Sharmila, QA Tools ready — connect Meta Quest via USB</div>
+      </div>
+
+      <div class="qa-sessions-wrap">
+        <div class="section-caption">APP RUN SESSIONS (SELECT AN APP &amp; TIME DURATION TO INSPECT OR SAVE ITS LOGS):</div>
+        <div class="table-wrap qa-table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>App Package</th>
+                <th>Start Time</th>
+                <th>End Time</th>
+                <th>Duration</th>
+                <th>PID</th>
+                <th>Lines</th>
+                <th>Errors</th>
+              </tr>
+            </thead>
+            <tbody id="qa-sessions-tbody">
+              <tr class="empty-row">
+                <td colspan="7">Click <strong>Pull Last App Run Logs</strong> to scan your USB-connected Quest for per-app sessions.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <pre id="qa-log-console" class="log-console">Hi Sharmila, QA Tools ready.</pre>
+    </main>
+
+    <!-- Status Footer -->
+    <footer class="status-bar" id="footer-status">
+      Drop .mp4 videos to auto-trim or drop .apk files to sideload directly to Meta Quest.
+    </footer>
+  </div>
+
+  <!-- Enlarged Frame Lightbox Modal -->
+  <div id="lightbox" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="lightbox-card">
+      <div class="lightbox-title" id="lightbox-title">FRAME PREVIEW</div>
+      <img id="lightbox-img" alt="Enlarged preview" />
+      <button id="lightbox-close" class="btn btn-sm btn-yellow">CLOSE</button>
+    </div>
+  </div>
+
+  <!-- Quest VideoShots Picker Modal -->
+  <div id="quest-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3>QUEST OCULUS &gt; VIDEOSHOTS <span class="muted">(browse only — temp cache)</span></h3>
+      <div id="quest-video-list" class="quest-list"></div>
+      <div class="modal-actions">
+        <button id="btn-qm-latest" class="btn btn-lilac">Load Latest Only</button>
+        <div class="btn-group">
+          <button id="btn-qm-cancel" class="btn btn-white">Cancel</button>
+          <button id="btn-qm-load" class="btn btn-mint">Load Selected Video(s)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

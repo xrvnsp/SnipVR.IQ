@@ -1,65 +1,50 @@
 <p align="center">
-  <img src="docs/app_icon.png" alt="SnipVR.IQ Icon" width="110" />
+  <img src="docs/app_icon.png" alt="SnipVR.IQ Neo-Brutalist Icon" width="118" />
 </p>
 
-<h1 align="center">SnipVR.IQ</h1>
+<h1 align="center">SnipVR.IQ (Rust + Tauri v2)</h1>
 
 <p align="center">
   <em>Built for developers ❤️ who magically become "video editors" every Friday at 5 PM because the client asked for a quick demo.</em>
 </p>
 
 <p align="center">
-  Trainable Windows desktop app that automatically removes VR/MR initialization menus, 3-dot loading clutter, and ending black fades—leaving only the clean center recording ready to send.
+  Native <strong>Rust + Tauri v2</strong> Windows desktop app with a bold <strong>Neo-Brutalism</strong> UI (5 switchable themes: 3 Dark + 2 Light) that auto-trims VR/MR recordings, flags QA issues, sideloads APKs via drag-and-drop, and parses per-app Meta Quest run logs.
 </p>
 
 ---
 
-## App Preview
+## Trim & Export (Dark: Synthwave Brutal)
 
-![SnipVR.IQ Trim & Export UI](docs/screenshot_main.png)
+![SnipVR.IQ Trim & Export — Synthwave Brutal](docs/screenshot_trim_synthwave.png)
 
-*Main **Trim & Export** workspace showing live USB Quest detection (`Oculus > VideoShots`), animated frame-by-frame analysis progress, red QA warnings for **OVR Metrics** overlays and **Muted Audio**, and clickable Start/End cut previews.*
+*Strict Meta Quest 3-dot loading & ending black-fade trimming, live Quest USB status (`Oculus > VideoShots`), 1-click **Copy Latest Screenshot** to clipboard, **Direct Pull, Analyze & Save**, clickable Start/End frame previews, and red QA warnings for **OVR Metrics** & **Muted Audio**.*
+
+---
+
+## QA & APK Sideloader (Dark: Synthwave Brutal)
+
+![SnipVR.IQ QA & APK — Synthwave Brutal](docs/screenshot_qa_synthwave.png)
+
+*Dedicated **QA & APK** workspace featuring **Pull Today's Screenshots**, **Pull Today's Videos**, **Drag-and-Drop APK Sideloading** (`adb install -r -d`), and the **App Run Sessions** log picker (isolating repeated app runs by timestamp & PID with both app/Unity and Horizon OS system events).*
 
 ---
 
 ## Key Features
 
-- **Trainable Intro & Outro Detection**: Learns your headset's VR/MR shell and loading screens (`default_model.npz` included) and cuts cleanly right before the ending black fade. Add more examples anytime in the **Train Model** tab.
-- **Live Quest USB Browser (No Local Copy Clutter)**: Detects a USB-connected Meta Quest, shows the latest recording in `Oculus > VideoShots`, lets you **Browse Quest (USB)** without copying files, and loads only the latest or selected clip into an auto-cleaned temp folder (ADB auto-downloads on first use or bundles into the `.exe`).
-- **Automated Demo QA Warnings**:
-  - **OVR Metrics Check**: Flags videos in red (`⚠ METRICS ON`) if the neon-green OVR Metrics HUD is left on during recording.
-  - **Audio / Silence Check**: Uses FFmpeg `volumedetect` to catch accidentally muted or silent captures (`⚠ MUTED` / `⚠ NO AUDIO`) before you send them to a client.
-- **Drag-and-Drop & Auto-Watch Folder**: Drop `.mp4` files or folders straight onto the window (native `tkinterdnd2`), or toggle **Watch Folder: ON** to auto-queue new recordings as they arrive.
-- **Live Cut Previews & Progress**: Auto-analyzes on selection, shows clickable Start/End frame thumbnails (click to enlarge), tracks **Time Trimmed** and **Trimmed Total Duration**, and streams live FFmpeg export progress (`0%`–`100%`) with a Save As filename prompt.
-- **1-Tap Mobile GitHub Pusher**: Includes `Push_To_GitHub_S24_Ultra.html` and `rebuild_all.py` for single-commit atomic pushes to `xrvnsp/SnipVR.IQ`.
-
----
-
-## Tech Stack
-
-- **Language & GUI**: Python 3.12, `tkinter` / `ttk` (Per-Monitor High-DPI aware), `tkinterdnd2`, Pillow
-- **Computer Vision & Classifier**: OpenCV (`opencv-python`) + NumPy top-k cosine similarity model (`.npz`)
-- **Video & Audio Engine**: FFmpeg (bundled via `imageio-ffmpeg`)
-- **Quest Integration**: Google Android Platform-Tools (`adb.exe`)
-- **Windows Packaging**: PyInstaller (`--onefile --windowed`) via `build_portable_bundle.bat`
+- **Pure-Rust Strict 3-Dot & Black-Fade Engine**: Streams 5 fps frames from FFmpeg straight into Rust for fast intro/outro detection, full-clip audio/silence verification, and OVR Metrics HUD detection.
+- **Drag-and-Drop Videos & APKs**: Native Tauri v2 drag-and-drop (zero crashes on 64-bit Windows) — drop `.mp4` videos/folders to auto-trim or drop `.apk` files anywhere to sideload directly to your USB-connected Meta Quest.
+- **5 Switchable Neo-Brutalist Themes**: 3 Dark (*Cyber Void*, *Midnight Terminal*, *Synthwave Brutal*) + 2 Light (*Cream Brutal*, *Swiss Studio*), saved automatically.
+- **Fast Shared Build Cache**: `build_tauri_windows.bat` caches Rust crates, FFmpeg, and Google ADB under `%LocalAppData%\SnipVR_BuildCache` so subsequent rebuilds finish in seconds without duplicating 1 GB.
+- **1-Tap GitHub Pusher**: Includes `Push_To_GitHub_S24_Ultra.html` and `rebuild_all.py` for single-commit atomic pushes to `xrvnsp/SnipVR.IQ`.
 
 ---
 
 ## Quick Start (Windows)
 
-### Option 1: Build Standalone `SnipVR.IQ.exe` (Recommended)
-Double-click **`build_portable_bundle.bat`**. It automatically detects Python 3.12, installs all dependencies, bundles FFmpeg, `tkinterdnd2`, ADB, and `app_icon.ico`, and outputs a portable **`dist\SnipVR.IQ.exe`**.
-
-### Option 2: Run Directly from Source
-Double-click **`run_app.bat`** to create `.venv`, install dependencies, and launch the app.
-
----
-
-## Refresh Release & 1-Tap GitHub Pusher
-
-```bash
-python3 rebuild_all.py "your commit message here"
-```
+Double-click **`build_tauri_windows.bat`** — it auto-checks Visual Studio C++ Build Tools, Rust, and `tauri-cli`, caches FFmpeg + ADB, and outputs:
+- `dist\SnipVR.IQ_2.0.0_x64-setup.exe` (Windows Installer)
+- `dist\SnipVR.IQ.exe` (Portable EXE)
 
 ---
 

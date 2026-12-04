@@ -1,0 +1,463 @@
+use crate::analyzer::{find_binary, hide_console};
+use arboard::{Clipboard, ImageData};
+use chrono::Local;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use tauri::AppHandle;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestStatus {
+    pub connected: bool,
+    pub device_id: Option<String>,
+    pub latest_video: Option<String>,
+    pub total_videos: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestVideoItem {
+    pub name: String,
+    pub size: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppLogSession {
+    pub package: String,
+    pub pid: String,
+    pub start_ts: String,
+    pub end_ts: String,
+    pub duration_str: String,
+    pub line_count: usize,
+    pub error_count: usize,
+    pub is_skillveri: bool,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogScanResponse {
+    pub sessions: Vec<AppLogSession>,
+    pub total_buffer_lines: usize,
+}
+
+fn run_adb(app: &AppHandle, args: &[&str]) -> Result<String, String> {
+    let adb = find_binary(app, "adb.exe");
+    let mut cmd = Command::new(&adb);
+    hide_console(&mut cmd);
+    let out = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("ADB failed ({}): {e}", adb.display()))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("ADB error: {}", err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn ensure_quest_connected(app: &AppHandle) -> Result<String, String> {
+    let out = run_adb(app, &["devices"])?;
+    for line in out.lines().skip(1) {
+        let l = line.trim();
+        if l.ends_with("\tdevice") || l.contains(" device") {
+            if let Some(id) = l.split_whitespace().next() {
+                return Ok(id.to_string());
+            }
+        }
+    }
+    Err("No authorized Meta Quest detected over USB.\nConnect your Quest via USB and allow USB Debugging inside the headset.".into())
+}
+
+pub fn get_quest_status(app: &AppHandle) -> QuestStatus {
+    let Ok(dev_id) = ensure_quest_connected(app) else {
+        return QuestStatus {
+            connected: false,
+            device_id: None,
+            latest_video: None,
+            total_videos: 0,
+        };
+    };
+    let ls = run_adb(app, &["shell", "ls -1t /sdcard/Oculus/VideoShots"]).unwrap_or_default();
+    let mp4s: Vec<String> = ls
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| l.to_lowercase().ends_with(".mp4"))
+        .collect();
+    QuestStatus {
+        connected: true,
+        device_id: Some(dev_id),
+        latest_video: mp4s.first().cloned(),
+        total_videos: mp4s.len(),
+    }
+}
+
+pub fn list_quest_videos(app: &AppHandle) -> Result<Vec<QuestVideoItem>, String> {
+    ensure_quest_connected(app)?;
+    let ls = run_adb(app, &["shell", "ls -lh -t /sdcard/Oculus/VideoShots"])?;
+    let mut items = Vec::new();
+    for line in ls.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if let Some(name) = parts.last() {
+            if name.to_lowercase().ends_with(".mp4") {
+                let sz = if parts.len() >= 5 { parts[4].to_string() } else { String::new() };
+                items.push(QuestVideoItem {
+                    name: (*name).to_string(),
+                    size: sz,
+                });
+            }
+        }
+    }
+    Ok(items)
+}
+
+pub fn pull_quest_files(app: &AppHandle, remote_dir: &str, filenames: &[String], dest_dir: &Path) -> Result<Vec<String>, String> {
+    ensure_quest_connected(app)?;
+    let _ = fs::create_dir_all(dest_dir);
+    let mut pulled = Vec::new();
+    for fname in filenames {
+        let remote = format!("{}/{}", remote_dir, fname);
+        let local = dest_dir.join(fname);
+        let local_str = local.to_string_lossy().to_string();
+        run_adb(app, &["pull", &remote, &local_str])?;
+        if local.is_file() {
+            pulled.push(local_str);
+        }
+    }
+    Ok(pulled)
+}
+
+pub fn copy_latest_quest_screenshot(app: &AppHandle, temp_dir: &Path) -> Result<String, String> {
+    ensure_quest_connected(app)?;
+    let ls = run_adb(app, &["shell", "ls -1t /sdcard/Oculus/Screenshots"])?;
+    let latest = ls
+        .lines()
+        .map(|l| l.trim().to_string())
+        .find(|l| {
+            let low = l.to_lowercase();
+            low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".png")
+        })
+        .ok_or_else(|| "No screenshots found in /sdcard/Oculus/Screenshots.".to_string())?;
+
+    let pulled = pull_quest_files(app, "/sdcard/Oculus/Screenshots", &[latest.clone()], temp_dir)?;
+    let shot_path = pulled.first().ok_or("Failed to pull screenshot.")?;
+
+    let img = image::open(shot_path)
+        .map_err(|e| format!("Could not decode screenshot: {e}"))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    let img_data = ImageData {
+        width: w as usize,
+        height: h as usize,
+        bytes: Cow::Owned(img.into_raw()),
+    };
+    let mut cb = Clipboard::new().map_err(|e| format!("Clipboard unavailable: {e}"))?;
+    cb.set_image(img_data).map_err(|e| format!("Failed to copy image to clipboard: {e}"))?;
+    Ok(latest)
+}
+
+pub fn pull_todays_quest_media(
+    app: &AppHandle,
+    remote_dir: &str,
+    exts: &[&str],
+    dest_dir: &Path,
+) -> Result<Vec<String>, String> {
+    ensure_quest_connected(app)?;
+    let today_iso = Local::now().format("%Y-%m-%d").to_string();
+    let today_compact = Local::now().format("%Y%m%d").to_string();
+
+    let stat_cmd = format!(
+        "for f in {}/*; do [ -f \"$f\" ] && stat -c '%y|%n' \"$f\"; done",
+        remote_dir
+    );
+    let raw = run_adb(app, &["shell", &stat_cmd]).unwrap_or_default();
+    let mut matched: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        if let Some((dt, full)) = line.split_once('|') {
+            let fname = Path::new(full.trim())
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let low = fname.to_lowercase();
+            if exts.iter().any(|e| low.ends_with(e))
+                && (dt.trim().starts_with(&today_iso) || fname.contains(&today_compact))
+            {
+                matched.push(fname);
+            }
+        }
+    }
+    if matched.is_empty() {
+        return Ok(Vec::new());
+    }
+    pull_quest_files(app, remote_dir, &matched, dest_dir)
+}
+
+fn parse_ts_sec(line: &str) -> Option<(String, f64)> {
+    let re = Regex::new(r"^(\d{2}-\d{2}\s+(\d{2}):(\d{2}):(\d{2}))\.(\d{3})").unwrap();
+    let c = re.captures(line)?;
+    let ts = c[1].to_string();
+    let sec = c[2].parse::<f64>().unwrap_or(0.0) * 3600.0
+        + c[3].parse::<f64>().unwrap_or(0.0) * 60.0
+        + c[4].parse::<f64>().unwrap_or(0.0)
+        + c[5].parse::<f64>().unwrap_or(0.0) / 1000.0;
+    Some((ts, sec))
+}
+
+fn fmt_hms(sec: f64) -> String {
+    let total = sec.max(0.0).round() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{}h {:02}m {:02}s", h, m, s)
+    } else if m > 0 {
+        format!("{}m {:02}s", m, s)
+    } else {
+        format!("{}s", s)
+    }
+}
+
+pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<(LogScanResponse, Vec<String>), String> {
+    ensure_quest_connected(app)?;
+    let raw = run_adb(app, &["logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"])?;
+    // Best-effort bump ring buffer to 16M for future runs
+    let _ = run_adb(app, &["logcat", "-G", "16M"]);
+
+    let all_lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
+    let skip_prefixes = [
+        "com.oculus.",
+        "com.meta.",
+        "com.android.",
+        "android.",
+        "com.google.",
+        "com.qualcomm.",
+        "com.facebook.",
+        "com.horizon.",
+    ];
+    let is_allowed = |pkg: &str| include_system || !skip_prefixes.iter().any(|p| pkg.starts_with(p));
+
+    let pat_start = Regex::new(r"Start proc\s+(\d+):([A-Za-z0-9_\.]+)/").unwrap();
+    let pat_focus = Regex::new(r"pid:\s*(\d+).*?rootActivityPkg:\s*([A-Za-z0-9_\.]+)").unwrap();
+    let pat_kill = Regex::new(r"(?:Killing|Got obituary of|Force stopping)\s+(?:(\d+):)?([A-Za-z0-9_\.]+)").unwrap();
+    let pat_gone = Regex::new(r"onActivitiesGone:.*?for\s+([A-Za-z0-9_\.]+)").unwrap();
+
+    struct Span {
+        pkg: String,
+        pid: String,
+        start_idx: usize,
+        end_idx: usize,
+        start_ts: String,
+        end_ts: String,
+        start_sec: f64,
+        end_sec: f64,
+    }
+
+    let mut spans: Vec<Span> = Vec::new();
+    let mut active: Option<Span> = None;
+
+    for (idx, ln) in all_lines.iter().enumerate() {
+        let (ts_str, ts_sec) = parse_ts_sec(ln).unwrap_or_else(|| (String::new(), -1.0));
+
+        if let Some(c) = pat_start.captures(ln) {
+            let pid_c = c[1].to_string();
+            let pkg_c = c[2].to_string();
+            if is_allowed(&pkg_c) {
+                if let Some(mut prev) = active.take() {
+                    prev.end_idx = prev.end_idx.max(idx.saturating_sub(1));
+                    spans.push(prev);
+                }
+                active = Some(Span {
+                    pkg: pkg_c,
+                    pid: pid_c,
+                    start_idx: idx,
+                    end_idx: idx,
+                    start_ts: ts_str.clone(),
+                    end_ts: ts_str,
+                    start_sec: ts_sec,
+                    end_sec: ts_sec,
+                });
+                continue;
+            }
+        }
+
+        if let Some(c) = pat_focus.captures(ln) {
+            let pid_c = c[1].to_string();
+            let pkg_c = c[2].to_string();
+            if is_allowed(&pkg_c) {
+                let need_new = match &active {
+                    None => true,
+                    Some(a) => {
+                        a.pkg != pkg_c
+                            || a.pid != pid_c
+                            || (ts_sec >= 0.0 && a.end_sec >= 0.0 && (ts_sec - a.end_sec) > 180.0)
+                    }
+                };
+                if need_new {
+                    if let Some(prev) = active.take() {
+                        spans.push(prev);
+                    }
+                    active = Some(Span {
+                        pkg: pkg_c,
+                        pid: pid_c,
+                        start_idx: idx,
+                        end_idx: idx,
+                        start_ts: ts_str.clone(),
+                        end_ts: ts_str,
+                        start_sec: ts_sec,
+                        end_sec: ts_sec,
+                    });
+                } else if let Some(a) = active.as_mut() {
+                    a.end_idx = idx;
+                    if !ts_str.is_empty() {
+                        a.end_ts = ts_str;
+                        a.end_sec = ts_sec;
+                    }
+                }
+                continue;
+            }
+        }
+
+        if let Some(a) = active.as_mut() {
+            let parts: Vec<&str> = ln.split_whitespace().collect();
+            let line_pid = parts.get(2).copied().unwrap_or("");
+            if line_pid == a.pid || ln.contains(&a.pkg) {
+                let is_resume = ln.contains("setVisibility=true")
+                    || ln.contains("resumeTopActivity")
+                    || ln.contains("onImmersiveActivityAppeared");
+                if is_resume && ts_sec >= 0.0 && a.end_sec >= 0.0 && (ts_sec - a.end_sec) > 300.0 {
+                    let finished = active.take().unwrap();
+                    let (pkg_c, pid_c) = (finished.pkg.clone(), finished.pid.clone());
+                    spans.push(finished);
+                    active = Some(Span {
+                        pkg: pkg_c,
+                        pid: pid_c,
+                        start_idx: idx,
+                        end_idx: idx,
+                        start_ts: ts_str.clone(),
+                        end_ts: ts_str,
+                        start_sec: ts_sec,
+                        end_sec: ts_sec,
+                    });
+                    continue;
+                } else {
+                    a.end_idx = idx;
+                    if !ts_str.is_empty() {
+                        a.end_ts = ts_str.clone();
+                        a.end_sec = ts_sec;
+                    }
+                }
+            }
+
+            let killed = pat_kill
+                .captures(ln)
+                .map(|c| c[2].eq(&a.pkg))
+                .unwrap_or(false)
+                || pat_gone
+                    .captures(ln)
+                    .map(|c| c[1].eq(&a.pkg))
+                    .unwrap_or(false);
+            if killed {
+                a.end_idx = idx;
+                if !ts_str.is_empty() {
+                    a.end_ts = ts_str;
+                    a.end_sec = ts_sec;
+                }
+                spans.push(active.take().unwrap());
+            }
+        }
+    }
+    if let Some(a) = active {
+        spans.push(a);
+    }
+
+    let sys_tags = [
+        "Unity",
+        "AndroidRuntime",
+        "DEBUG",
+        "ActivityManager",
+        "ActivityTaskManager",
+        "VolumetricContentMonitor",
+        "WindowManager",
+        "lmkd",
+        "Thermal",
+        "FATAL EXCEPTION",
+        "Fatal signal",
+        "ANR in ",
+    ];
+
+    let mut sessions: Vec<AppLogSession> = Vec::new();
+    for s in spans.into_iter().rev() {
+        let lo = s.start_idx.saturating_sub(1);
+        let hi = (s.end_idx + 1).min(all_lines.len().saturating_sub(1));
+        let pkg_low = s.pkg.to_lowercase();
+        let mut lines_out = Vec::new();
+        let mut err_cnt = 0usize;
+
+        for ln in &all_lines[lo..=hi] {
+            if ln.contains("MessageExecutionMonitor") {
+                continue;
+            }
+            let parts: Vec<&str> = ln.split_whitespace().collect();
+            let line_pid = parts.get(2).copied().unwrap_or("");
+            let level = parts.get(4).copied().unwrap_or("");
+            if line_pid == s.pid || ln.to_lowercase().contains(&pkg_low) || sys_tags.iter().any(|t| ln.contains(t)) {
+                lines_out.push(ln.clone());
+                if level == "E" || level == "F" || ln.contains("FATAL") || ln.contains("Exception") {
+                    err_cnt += 1;
+                }
+            }
+        }
+        let mut dur = if s.start_sec >= 0.0 && s.end_sec >= 0.0 {
+            s.end_sec - s.start_sec
+        } else {
+            0.0
+        };
+        if dur < 0.0 {
+            dur += 86400.0;
+        }
+        sessions.push(AppLogSession {
+            package: s.pkg,
+            pid: s.pid,
+            start_ts: if s.start_ts.is_empty() { "Unknown".into() } else { s.start_ts },
+            end_ts: if s.end_ts.is_empty() { "Unknown".into() } else { s.end_ts },
+            duration_str: fmt_hms(dur),
+            line_count: lines_out.len(),
+            error_count: err_cnt,
+            is_skillveri: pkg_low.contains("skillveri"),
+            lines: lines_out,
+        });
+    }
+
+    let total_buffer_lines = all_lines.len();
+    Ok((
+        LogScanResponse {
+            sessions,
+            total_buffer_lines,
+        },
+        all_lines,
+    ))
+}
+
+
+pub fn install_apk_to_quest(app: &AppHandle, apk_path: &str) -> Result<String, String> {
+    ensure_quest_connected(app)?;
+    let p = Path::new(apk_path);
+    if !p.is_file() {
+        return Err(format!("APK file not found: {}", apk_path));
+    }
+    let fname = p
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| apk_path.to_string());
+    // -r = replace existing app (keep data), -d = allow version downgrade for QA builds
+    let out = run_adb(app, &["install", "-r", "-d", apk_path])?;
+    if out.contains("Success") {
+        Ok(format!("Installed {} on Meta Quest!", fname))
+    } else {
+        Ok(format!("{} -> {}", fname, out.trim()))
+    }
+}
