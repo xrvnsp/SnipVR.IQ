@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
 struct LiveLogStatus {
@@ -115,6 +115,7 @@ async fn cmd_compress_video_49mb(
     app: AppHandle,
     state: State<'_, AppState>,
     input_path: String,
+    export_dir: String,
     target_mb: Option<f64>,
 ) -> Result<CompressResult, String> {
     let p = Path::new(&input_path);
@@ -122,8 +123,10 @@ async fn cmd_compress_video_49mb(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "video".into());
-    let parent = p.parent().unwrap_or_else(|| Path::new("."));
-    let out_path = parent
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let qa_vid_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Videos");
+    let _ = fs::create_dir_all(&qa_vid_dir);
+    let out_path = qa_vid_dir
         .join(format!("{}_49mb.mp4", stem))
         .to_string_lossy()
         .to_string();
@@ -304,6 +307,148 @@ fn cmd_qa_clear_cache(state: State<'_, AppState>) {
         s.shrink_to_fit();
     }
     let _ = fs::remove_file(state.temp_dir.join("last_raw_logcat.txt"));
+}
+
+
+#[derive(Debug, Clone, Serialize)]
+struct LogTrimPoint {
+    index: usize,
+    ts: String,
+    cum_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LogTrimInfo {
+    package: String,
+    pid: String,
+    start_ts: String,
+    end_ts: String,
+    duration_str: String,
+    total_lines: usize,
+    total_bytes: u64,
+    points: Vec<LogTrimPoint>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TrimLogSaveResult {
+    output_path: String,
+    line_count: usize,
+    saved_mb: f64,
+    original_mb: f64,
+}
+
+fn extract_log_ts(line: &str) -> String {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() >= 2 && parts[1].contains(':') {
+        parts[1].split('.').next().unwrap_or(parts[1]).to_string()
+    } else {
+        String::new()
+    }
+}
+
+#[tauri::command]
+fn cmd_qa_get_session_trim_info(
+    state: State<'_, AppState>,
+    session_index: usize,
+) -> Result<LogTrimInfo, String> {
+    let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
+    let s = sessions.get(session_index).ok_or("Invalid session index. Pull app logs first.")?;
+    let total_lines = s.lines.len();
+    if total_lines == 0 {
+        return Err("Selected session has no log lines to trim.".into());
+    }
+
+    let mut cum: Vec<u64> = Vec::with_capacity(total_lines);
+    let mut acc: u64 = 0;
+    for ln in &s.lines {
+        acc += (ln.len() as u64) + 1;
+        cum.push(acc);
+    }
+    let total_bytes = acc;
+
+    let steps = 100usize;
+    let mut points = Vec::with_capacity(steps + 1);
+    for step in 0..=steps {
+        let idx = if total_lines == 1 {
+            0
+        } else {
+            ((step * (total_lines - 1)) / steps).min(total_lines - 1)
+        };
+        let ts = extract_log_ts(&s.lines[idx]);
+        let ts_final = if ts.is_empty() {
+            if step == 0 { s.start_ts.clone() } else { s.end_ts.clone() }
+        } else {
+            ts
+        };
+        points.push(LogTrimPoint {
+            index: idx,
+            ts: ts_final,
+            cum_bytes: cum[idx],
+        });
+    }
+
+    Ok(LogTrimInfo {
+        package: s.package.clone(),
+        pid: s.pid.clone(),
+        start_ts: s.start_ts.clone(),
+        end_ts: s.end_ts.clone(),
+        duration_str: s.duration_str.clone(),
+        total_lines,
+        total_bytes,
+        points,
+    })
+}
+
+#[tauri::command]
+fn cmd_qa_save_trimmed_session(
+    state: State<'_, AppState>,
+    session_index: usize,
+    start_idx: usize,
+    end_idx: usize,
+    export_dir: String,
+) -> Result<TrimLogSaveResult, String> {
+    let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
+    let s = sessions.get(session_index).ok_or("Invalid session index")?;
+    if s.lines.is_empty() {
+        return Err("Selected session has no log lines.".into());
+    }
+
+    let total_bytes: u64 = s.lines.iter().map(|l| (l.len() as u64) + 1).sum();
+    let lo = start_idx.min(s.lines.len() - 1);
+    let hi = end_idx.min(s.lines.len() - 1).max(lo);
+    let slice = &s.lines[lo..=hi];
+
+    let trim_start_ts = extract_log_ts(&slice[0]);
+    let trim_end_ts = extract_log_ts(&slice[slice.len() - 1]);
+    let s_label = if trim_start_ts.is_empty() { s.start_ts.clone() } else { trim_start_ts };
+    let e_label = if trim_end_ts.is_empty() { s.end_ts.clone() } else { trim_end_ts };
+
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let stamp = Local::now().format("%H%M%S").to_string();
+    let dest_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Logs");
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create QA Logs folder: {e}"))?;
+
+    let safe_pkg: String = s
+        .package
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let out_path = dest_dir.join(format!("{}_trimmed_PID{}_{}.txt", safe_pkg, s.pid, stamp));
+
+    let header = format!(
+        "# App: {} (PID {})\n# Trimmed Window: {} -> {} (Full Session: {} -> {}, {})\n# Lines: {} of {}\n\n",
+        s.package, s.pid, s_label, e_label, s.start_ts, s.end_ts, s.duration_str, slice.len(), s.lines.len()
+    );
+    let body = header + &slice.join("\n");
+    let saved_bytes = body.len() as u64;
+    fs::write(&out_path, body).map_err(|e| format!("Failed to write trimmed log: {e}"))?;
+
+    Ok(TrimLogSaveResult {
+        output_path: out_path.to_string_lossy().to_string(),
+        line_count: slice.len(),
+        saved_mb: ((saved_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0,
+        original_mb: ((total_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0,
+    })
 }
 
 #[tauri::command]
@@ -495,6 +640,8 @@ fn main() {
             cmd_qa_pull_todays_media,
             cmd_qa_scan_sessions,
             cmd_qa_clear_cache,
+            cmd_qa_get_session_trim_info,
+            cmd_qa_save_trimmed_session,
             cmd_qa_save_session,
             cmd_qa_save_full_log,
             cmd_qa_start_live_log,
@@ -510,6 +657,16 @@ fn main() {
                         let _ = child.wait();
                     }
                 }
+                // Shut down background adb.exe daemon so reinstalling/overwriting never hits a file lock
+                let adb_bin = analyzer::find_binary(_window.app_handle(), "adb.exe");
+                let mut kill_cmd = Command::new(&adb_bin);
+                analyzer::hide_console(&mut kill_cmd);
+                let _ = kill_cmd
+                    .arg("kill-server")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output();
                 let _ = fs::remove_dir_all(&cleanup_dir);
             }
         })

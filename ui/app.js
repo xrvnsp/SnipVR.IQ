@@ -614,7 +614,7 @@ async function compressVideosUnder49MB(videoPaths) {
     showProgress(`Compressing (${i + 1}/${videoPaths.length}): ${fname}...`, 0);
     setQaStatus(`Compressing ${fname} (<49 MB)...`);
     try {
-      const res = await invoke("cmd_compress_video_49mb", { inputPath: vp, targetMb: 49.0 });
+      const res = await invoke("cmd_compress_video_49mb", { inputPath: vp, exportDir: state.exportDir, targetMb: 49.0 });
       if (res.skipped) {
         const line = `• ${fname}: already ${res.original_mb.toFixed(1)} MB (skipped)`;
         summaryLines.push(line);
@@ -742,6 +742,115 @@ function selectQaSession(idx) {
 document.getElementById("btn-qa-logs").addEventListener("click", scanAppSessions);
 document.getElementById("chk-show-sys").addEventListener("change", () => {
   if (state.qaSessions.length > 0) scanAppSessions();
+});
+
+
+// ------------------------------------------------------------
+// Dual-Slider App Log Trimmer (Live MB Estimate -> QA Folder)
+// ------------------------------------------------------------
+let currentTrimInfo = null;
+
+function fmtBytesMB(bytes) {
+  const mb = Number(bytes || 0) / (1024 * 1024);
+  if (mb < 0.01 && bytes > 0) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${mb.toFixed(2)} MB`;
+}
+
+function updateLogTrimPreview() {
+  if (!currentTrimInfo || !currentTrimInfo.points.length) return;
+  const startSlider = document.getElementById("lt-start-range");
+  const endSlider = document.getElementById("lt-end-range");
+  let sVal = Number(startSlider.value);
+  let eVal = Number(endSlider.value);
+  if (sVal > eVal) {
+    sVal = eVal;
+    startSlider.value = String(sVal);
+  }
+
+  const pts = currentTrimInfo.points;
+  const pStart = pts[Math.min(sVal, pts.length - 1)];
+  const pEnd = pts[Math.min(eVal, pts.length - 1)];
+
+  const startBytesBefore = sVal === 0 ? 0 : pts[Math.max(0, sVal - 1)].cum_bytes;
+  const keptBytes = Math.max(0, pEnd.cum_bytes - startBytesBefore);
+  const savedBytes = Math.max(0, currentTrimInfo.total_bytes - keptBytes);
+  const keptLines = Math.max(1, pEnd.index - pStart.index + 1);
+
+  document.getElementById("lt-start-ts").textContent = pStart.ts || currentTrimInfo.start_ts;
+  document.getElementById("lt-end-ts").textContent = pEnd.ts || currentTrimInfo.end_ts;
+  document.getElementById("lt-est-mb").textContent = fmtBytesMB(keptBytes);
+  document.getElementById("lt-saved-mb").textContent = fmtBytesMB(savedBytes);
+  document.getElementById("lt-kept-lines").textContent = `${keptLines.toLocaleString()} / ${currentTrimInfo.total_lines.toLocaleString()}`;
+
+  const fill = document.getElementById("lt-visual-fill");
+  fill.style.left = `${sVal}%`;
+  fill.style.width = `${Math.max(1, eVal - sVal)}%`;
+}
+
+document.getElementById("btn-qa-trim-logs").addEventListener("click", async () => {
+  if (state.selectedSessionIdx === null || !state.qaSessions[state.selectedSessionIdx]) {
+    await message("Click 'Pull Last App Run Logs' first and select an app session row.", { title: "Select a Session" });
+    return;
+  }
+  try {
+    currentTrimInfo = await invoke("cmd_qa_get_session_trim_info", { sessionIndex: state.selectedSessionIdx });
+    document.getElementById("lt-pkg-badge").textContent = `(${currentTrimInfo.package})`;
+    document.getElementById("lt-summary-top").textContent =
+      `Total Duration: ${currentTrimInfo.duration_str}  |  Window: ${currentTrimInfo.start_ts} -> ${currentTrimInfo.end_ts}  |  Full Size: ${fmtBytesMB(currentTrimInfo.total_bytes)}`;
+    document.getElementById("lt-start-range").value = "0";
+    document.getElementById("lt-end-range").value = "100";
+    updateLogTrimPreview();
+    document.getElementById("log-trim-modal").classList.remove("hidden");
+  } catch (err) {
+    await message(String(err), { title: "Trim App Logs Error", kind: "warning" });
+  }
+});
+
+document.getElementById("lt-start-range").addEventListener("input", () => {
+  const s = document.getElementById("lt-start-range");
+  const e = document.getElementById("lt-end-range");
+  if (Number(s.value) > Number(e.value)) e.value = s.value;
+  updateLogTrimPreview();
+});
+
+document.getElementById("lt-end-range").addEventListener("input", () => {
+  const s = document.getElementById("lt-start-range");
+  const e = document.getElementById("lt-end-range");
+  if (Number(e.value) < Number(s.value)) s.value = e.value;
+  updateLogTrimPreview();
+});
+
+document.getElementById("btn-lt-cancel").addEventListener("click", () => {
+  document.getElementById("log-trim-modal").classList.add("hidden");
+});
+document.querySelector("#log-trim-modal .modal-backdrop").addEventListener("click", () => {
+  document.getElementById("log-trim-modal").classList.add("hidden");
+});
+
+document.getElementById("btn-lt-save").addEventListener("click", async () => {
+  if (!currentTrimInfo) return;
+  const sVal = Number(document.getElementById("lt-start-range").value);
+  const eVal = Number(document.getElementById("lt-end-range").value);
+  const pts = currentTrimInfo.points;
+  const startIdx = pts[Math.min(sVal, pts.length - 1)].index;
+  const endIdx = pts[Math.min(eVal, pts.length - 1)].index;
+  document.getElementById("log-trim-modal").classList.add("hidden");
+  try {
+    const res = await invoke("cmd_qa_save_trimmed_session", {
+      sessionIndex: state.selectedSessionIdx,
+      startIdx,
+      endIdx,
+      exportDir: state.exportDir,
+    });
+    setQaStatus(`Saved trimmed log (${res.saved_mb.toFixed(2)} MB) to QA folder`);
+    appendQaConsole(`\n[TRIMMED LOG SAVED] ${res.line_count.toLocaleString()} lines (${res.saved_mb.toFixed(2)} MB vs ${res.original_mb.toFixed(2)} MB)\n  File: ${res.output_path}`);
+    await message(
+      `Trimmed log saved to QA folder!\n\nLines: ${res.line_count.toLocaleString()}\nSize: ${res.saved_mb.toFixed(2)} MB (from ${res.original_mb.toFixed(2)} MB)\nFile: ${res.output_path}`,
+      { title: "Trimmed Log Saved (QA)", kind: "info" }
+    );
+  } catch (err) {
+    await message(String(err), { title: "Save Trimmed Log Error", kind: "error" });
+  }
 });
 
 document.getElementById("btn-qa-save-sess").addEventListener("click", async () => {

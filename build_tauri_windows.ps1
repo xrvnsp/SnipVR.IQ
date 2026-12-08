@@ -2,6 +2,10 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
+# Stop running SnipVR.IQ / background adb.exe daemon so binaries never hit file-lock errors
+Stop-Process -Name "snipvr-iq","SnipVR.IQ","adb" -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+
 # Shared global cache so fresh zip extracts reuse compiled Rust crates + FFmpeg + ADB (rebuilds in ~5-15s!)
 $SharedCache = Join-Path $env:LOCALAPPDATA "SnipVR_BuildCache"
 $SharedTarget = Join-Path $SharedCache "target"

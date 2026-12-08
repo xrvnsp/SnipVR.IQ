@@ -177,6 +177,7 @@
             <input type="checkbox" id="chk-qa-auto-compress" /> Auto-compress pulled videos (&lt;49 MB)
           </label>
           <button id="btn-qa-save-sess" class="btn btn-xs btn-yellow">Save Selected Session Log</button>
+          <button id="btn-qa-trim-logs" class="btn btn-xs btn-cyan">Trim App Logs</button>
           <button id="btn-qa-save-full" class="btn btn-xs btn-white">Save Full Device Log</button>
         </div>
         <span class="label-muted">Select an app &amp; time window below</span>
@@ -292,6 +293,57 @@
         <div class="btn-group">
           <button id="btn-qm-cancel" class="btn btn-white">Cancel</button>
           <button id="btn-qm-load" class="btn btn-mint">Load Selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Dual-Slider App Log Trimmer Modal -->
+  <div id="log-trim-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card log-trim-card">
+      <h3>TRIM APP LOGS <span id="lt-pkg-badge" class="muted"></span></h3>
+      <div id="lt-summary-top" class="lt-summary-top">Total Duration: -- | Full Size: -- MB</div>
+
+      <div class="lt-slider-block">
+        <div class="lt-slider-head">
+          <span>START TIME</span>
+          <strong id="lt-start-ts">--:--:--</strong>
+        </div>
+        <input id="lt-start-range" type="range" min="0" max="100" value="0" class="lt-range" />
+
+        <div class="lt-slider-head" style="margin-top: 10px;">
+          <span>END TIME</span>
+          <strong id="lt-end-ts">--:--:--</strong>
+        </div>
+        <input id="lt-end-range" type="range" min="0" max="100" value="100" class="lt-range" />
+
+        <div class="lt-visual-track">
+          <div id="lt-visual-fill" class="lt-visual-fill" style="left: 0%; width: 100%;"></div>
+        </div>
+      </div>
+
+      <div class="lt-stats-grid">
+        <div class="lt-stat-box">
+          <div class="lt-stat-lbl">TRIMMED FILE SIZE</div>
+          <div id="lt-est-mb" class="lt-stat-val">0.00 MB</div>
+        </div>
+        <div class="lt-stat-box">
+          <div class="lt-stat-lbl">SPACE SAVED</div>
+          <div id="lt-saved-mb" class="lt-stat-val lt-val-mint">0.00 MB</div>
+        </div>
+        <div class="lt-stat-box">
+          <div class="lt-stat-lbl">KEPT LINES</div>
+          <div id="lt-kept-lines" class="lt-stat-val">0 / 0</div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <span class="muted">Saves directly into QA/YYYY-MM-DD/Logs</span>
+        <div class="btn-group">
+          <button id="btn-lt-cancel" class="btn btn-white">Cancel</button>
+          <button id="btn-lt-save" class="btn btn-mint">Save Trimmed Log (QA)</button>
         </div>
       </div>
     </div>
