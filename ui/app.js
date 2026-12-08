@@ -1263,12 +1263,39 @@ async function checkForAppUpdates() {
     const data = await resp.json();
     const latestTag = data.tag_name || "";
     const htmlUrl = data.html_url || "https://github.com/xrvnsp/SnipVR.IQ/releases/latest";
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const installer = assets.find((a) => String(a.name || "").toLowerCase().endsWith("-setup.exe"));
+
     if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
       const pill = document.getElementById("btn-update-pill");
       if (pill) {
         pill.textContent = `⬆ Update ${latestTag}`;
         pill.classList.remove("hidden");
-        pill.onclick = () => invoke("open_url", { url: htmlUrl });
+        pill.onclick = async () => {
+          if (!installer || !installer.browser_download_url) {
+            await invoke("open_url", { url: htmlUrl });
+            return;
+          }
+          const ok = await ask(
+            `Download and install SnipVR.IQ ${latestTag} now?\n\nSnipVR.IQ will download ${installer.name}, close automatically, and launch the installer.`,
+            { title: `Update Available (${latestTag})` }
+          );
+          if (!ok) return;
+          showProgress(`Downloading ${installer.name} from GitHub Releases...`, 100, true);
+          try {
+            await invoke("cmd_download_and_install_update", {
+              downloadUrl: installer.browser_download_url,
+              fileName: installer.name,
+            });
+          } catch (err) {
+            hideProgress();
+            await message(`Auto-update failed:\n${err}\n\nOpening GitHub Release page instead.`, {
+              title: "Update Error",
+              kind: "warning",
+            });
+            await invoke("open_url", { url: htmlUrl });
+          }
+        };
       }
     }
   } catch (_) {}

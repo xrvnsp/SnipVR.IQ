@@ -46,6 +46,77 @@ fn get_default_export_dir() -> String {
 }
 
 
+
+#[tauri::command]
+async fn cmd_download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    file_name: String,
+) -> Result<(), String> {
+    if !download_url.starts_with("https://github.com/xrvnsp/SnipVR.IQ/releases/") {
+        return Err("Update URL must point to xrvnsp/SnipVR.IQ GitHub Releases.".into());
+    }
+    let safe_name: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let dest = std::env::temp_dir().join(format!("SnipVR_Update_{}", safe_name));
+    let dest_str = dest.to_string_lossy().to_string();
+
+    let url_clone = download_url.clone();
+    let dest_clone = dest_str.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Use built-in Windows curl.exe (fast, zero extra crates), fallback to PowerShell Invoke-WebRequest
+        let mut c = Command::new("curl.exe");
+        analyzer::hide_console(&mut c);
+        let ok = c
+            .args(["-L", "--fail", "--silent", "--show-error", "-o", &dest_clone, &url_clone])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if !ok {
+            let mut ps = Command::new("powershell.exe");
+            analyzer::hide_console(&mut ps);
+            let out = ps
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &format!("Invoke-WebRequest -Uri '{}' -OutFile '{}'", url_clone, dest_clone),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("Failed to download installer: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("Download failed: {}", err.trim()));
+            }
+        }
+        if !Path::new(&dest_clone).is_file() {
+            return Err("Downloaded installer file was not found.".into());
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
+
+    // Launch the downloaded NSIS installer (its pre-install hook cleanly stops adb.exe & snipvr-iq.exe)
+    Command::new(&dest_str)
+        .spawn()
+        .map_err(|e| format!("Failed to launch update installer: {e}"))?;
+
+    // Exit current instance so installer upgrades cleanly
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -640,6 +711,7 @@ fn main() {
             get_default_export_dir,
             open_folder,
             open_url,
+            cmd_download_and_install_update,
             expand_video_paths,
             cmd_analyze_video,
             cmd_get_frame_thumb,

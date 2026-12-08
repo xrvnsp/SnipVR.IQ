@@ -63,6 +63,17 @@ def main() -> None:
     if n2 != 1:
         raise RuntimeError("Could not locate commit-msg textarea in Push_To_GitHub_S24_Ultra.html")
 
+    # Auto-sync Release Tag field in pusher from src-tauri/tauri.conf.json
+    conf_file = ROOT / "src-tauri" / "tauri.conf.json"
+    if conf_file.is_file():
+        app_ver = json.loads(conf_file.read_text(encoding="utf-8")).get("version", "2.1.0")
+        html_text, _ = re.subn(
+            r'(<input id="release-tag" type="text" value=")[^"]*(")',
+            lambda m: f'{m.group(1)}v{app_ver}{m.group(2)}',
+            html_text,
+            count=1,
+        )
+
     PUSHER_HTML.write_text(html_text, encoding="utf-8")
 
     all_files = collect_files()
