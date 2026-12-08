@@ -746,18 +746,35 @@ pub fn compress_video_to_target_mb(
     let (duration, _src_w, src_h) = probe_duration_and_dims(&ffmpeg, input_path)?;
     let dur = duration.max(1.0);
 
-    // Reserve ~1.2 MB headroom for MP4 muxing overhead so final size stays strictly under target_mb
-    let safe_mb = (target_mb - 1.2).max(1.0);
+    // Reserve safe headroom for MP4 container muxing overhead so final size is strictly < target_mb
+    let safe_mb = (target_mb - 1.5).max(1.0);
     let total_kbps = (safe_mb * 8192.0) / dur;
-    let audio_kbps: u32 = if total_kbps < 400.0 { 64 } else { 96 };
-    let video_kbps: u32 = ((total_kbps - audio_kbps as f64).max(180.0)).round() as u32;
-    let maxrate_kbps: u32 = ((video_kbps as f64) * 1.15).round() as u32;
-    let bufsize_kbps: u32 = video_kbps * 2;
 
+    // Adaptive audio bitrate (mono 32k for very long 30-90+ min recordings)
+    let (audio_kbps, audio_mono): (u32, bool) = if total_kbps < 180.0 {
+        (32, true)
+    } else if total_kbps < 350.0 {
+        (48, true)
+    } else if total_kbps < 650.0 {
+        (64, false)
+    } else {
+        (96, false)
+    };
+
+    // No artificial 180k floor: allow down to 35k so even 1-hour+ recordings fit strictly under 49 MB
+    let mut video_kbps: u32 = ((total_kbps - audio_kbps as f64).max(35.0)).round() as u32;
+
+    // Progressive resolution & FPS scaling so low-bitrate long videos stay readable instead of blocky
     let mut vf_filter: Option<String> = None;
     let mut resolution_scaled = false;
-    if video_kbps < 750 && src_h > 540 {
-        vf_filter = Some("scale=-2:540,fps=30".into());
+    if video_kbps < 220 && src_h > 360 {
+        vf_filter = Some("scale=-2:360,fps=15".into());
+        resolution_scaled = true;
+    } else if video_kbps < 450 && src_h > 480 {
+        vf_filter = Some("scale=-2:480,fps=20".into());
+        resolution_scaled = true;
+    } else if video_kbps < 850 && src_h > 540 {
+        vf_filter = Some("scale=-2:540,fps=24".into());
         resolution_scaled = true;
     } else if video_kbps < 1500 && src_h > 720 {
         vf_filter = Some("scale=-2:720,fps=30".into());
@@ -783,115 +800,125 @@ pub fn compress_video_to_target_mb(
         .to_string();
     let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
-    // Pass 1 (0% -> 45%)
-    let mut pass1_args: Vec<String> = vec![
-        "-y".into(),
-        "-i".into(),
-        input_path.into(),
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "medium".into(),
-        "-b:v".into(),
-        format!("{}k", video_kbps),
-        "-maxrate".into(),
-        format!("{}k", maxrate_kbps),
-        "-bufsize".into(),
-        format!("{}k", bufsize_kbps),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-    ];
-    if let Some(ref vf) = vf_filter {
-        pass1_args.push("-vf".into());
-        pass1_args.push(vf.clone());
+    // Up to 2 attempts: 2-pass target encode + automatic ratio correction if rate-control slightly overshoots
+    let mut compressed_mb = original_mb;
+    for attempt in 0..2 {
+        let maxrate_kbps: u32 = ((video_kbps as f64) * 1.08).round().max(video_kbps as f64) as u32;
+        let bufsize_kbps: u32 = video_kbps * 2;
+        let preset = if attempt == 0 { "medium" } else { "fast" };
+        let p1_label = if attempt == 0 {
+            format!("Compressing {} (Pass 1/2)", in_name)
+        } else {
+            format!("Tightening {} under {:.0} MB (Pass 1/2)", in_name, target_mb)
+        };
+        let p2_label = if attempt == 0 {
+            format!("Compressing {} (Pass 2/2)", in_name)
+        } else {
+            format!("Tightening {} under {:.0} MB (Pass 2/2)", in_name, target_mb)
+        };
+
+        let mut pass1_args: Vec<String> = vec![
+            "-y".into(),
+            "-i".into(),
+            input_path.into(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            preset.into(),
+            "-b:v".into(),
+            format!("{}k", video_kbps),
+            "-maxrate".into(),
+            format!("{}k", maxrate_kbps),
+            "-bufsize".into(),
+            format!("{}k", bufsize_kbps),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ];
+        if let Some(ref vf) = vf_filter {
+            pass1_args.push("-vf".into());
+            pass1_args.push(vf.clone());
+        }
+        pass1_args.extend([
+            "-pass".into(),
+            "1".into(),
+            "-passlogfile".into(),
+            pass_prefix.clone(),
+            "-an".into(),
+            "-f".into(),
+            "mp4".into(),
+            "-progress".into(),
+            "pipe:1".into(),
+            "-nostats".into(),
+            "-loglevel".into(),
+            "warning".into(),
+            null_sink.into(),
+        ]);
+
+        run_ffmpeg_pass_with_progress(app, &ffmpeg, &pass1_args, dur, &p1_label, 0.0, 45.0)?;
+
+        let mut pass2_args: Vec<String> = vec![
+            "-y".into(),
+            "-i".into(),
+            input_path.into(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            preset.into(),
+            "-b:v".into(),
+            format!("{}k", video_kbps),
+            "-maxrate".into(),
+            format!("{}k", maxrate_kbps),
+            "-bufsize".into(),
+            format!("{}k", bufsize_kbps),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ];
+        if let Some(ref vf) = vf_filter {
+            pass2_args.push("-vf".into());
+            pass2_args.push(vf.clone());
+        }
+        pass2_args.extend([
+            "-pass".into(),
+            "2".into(),
+            "-passlogfile".into(),
+            pass_prefix.clone(),
+            "-movflags".into(),
+            "+faststart".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{}k", audio_kbps),
+        ]);
+        if audio_mono {
+            pass2_args.push("-ac".into());
+            pass2_args.push("1".into());
+        }
+        pass2_args.extend([
+            "-progress".into(),
+            "pipe:1".into(),
+            "-nostats".into(),
+            "-loglevel".into(),
+            "warning".into(),
+            output_path.into(),
+        ]);
+
+        let pass2_res = run_ffmpeg_pass_with_progress(app, &ffmpeg, &pass2_args, dur, &p2_label, 45.0, 55.0);
+
+        let _ = std::fs::remove_file(format!("{}-0.log", pass_prefix));
+        let _ = std::fs::remove_file(format!("{}-0.log.mbtree", pass_prefix));
+
+        pass2_res?;
+
+        let comp_bytes = std::fs::metadata(output_path).map(|m| m.len()).unwrap_or(0);
+        compressed_mb = ((comp_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0;
+
+        if compressed_mb <= target_mb {
+            break;
+        }
+        // Overshot target_mb: scale video bitrate down proportionally and re-encode strictly under cap
+        let ratio = ((target_mb - 1.5).max(1.0) / compressed_mb).clamp(0.35, 0.92);
+        video_kbps = ((video_kbps as f64) * ratio).max(30.0).round() as u32;
     }
-    pass1_args.extend([
-        "-pass".into(),
-        "1".into(),
-        "-passlogfile".into(),
-        pass_prefix.clone(),
-        "-an".into(),
-        "-f".into(),
-        "mp4".into(),
-        "-progress".into(),
-        "pipe:1".into(),
-        "-nostats".into(),
-        "-loglevel".into(),
-        "warning".into(),
-        null_sink.into(),
-    ]);
-
-    run_ffmpeg_pass_with_progress(
-        app,
-        &ffmpeg,
-        &pass1_args,
-        dur,
-        &format!("Compressing {} (Pass 1/2)", in_name),
-        0.0,
-        45.0,
-    )?;
-
-    // Pass 2 (45% -> 100%)
-    let mut pass2_args: Vec<String> = vec![
-        "-y".into(),
-        "-i".into(),
-        input_path.into(),
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "medium".into(),
-        "-b:v".into(),
-        format!("{}k", video_kbps),
-        "-maxrate".into(),
-        format!("{}k", maxrate_kbps),
-        "-bufsize".into(),
-        format!("{}k", bufsize_kbps),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-    ];
-    if let Some(ref vf) = vf_filter {
-        pass2_args.push("-vf".into());
-        pass2_args.push(vf.clone());
-    }
-    pass2_args.extend([
-        "-pass".into(),
-        "2".into(),
-        "-passlogfile".into(),
-        pass_prefix.clone(),
-        "-movflags".into(),
-        "+faststart".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        format!("{}k", audio_kbps),
-        "-progress".into(),
-        "pipe:1".into(),
-        "-nostats".into(),
-        "-loglevel".into(),
-        "warning".into(),
-        output_path.into(),
-    ]);
-
-    let pass2_res = run_ffmpeg_pass_with_progress(
-        app,
-        &ffmpeg,
-        &pass2_args,
-        dur,
-        &format!("Compressing {} (Pass 2/2)", in_name),
-        45.0,
-        55.0,
-    );
-
-    // Cleanup temporary 2-pass log files
-    let _ = std::fs::remove_file(format!("{}-0.log", pass_prefix));
-    let _ = std::fs::remove_file(format!("{}-0.log.mbtree", pass_prefix));
-
-    pass2_res?;
-
-    let comp_bytes = std::fs::metadata(output_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let compressed_mb = ((comp_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0;
 
     let _ = app.emit(
         "progress",
