@@ -746,9 +746,11 @@ document.getElementById("chk-show-sys").addEventListener("change", () => {
 
 
 // ------------------------------------------------------------
-// Dual-Slider App Log Trimmer (Live MB Estimate -> QA Folder)
+// Single-Track Dual-Handle App Log Trimmer (Live MB Estimate -> QA Folder)
 // ------------------------------------------------------------
 let currentTrimInfo = null;
+let trimStartPct = 0;
+let trimEndPct = 100;
 
 function fmtBytesMB(bytes) {
   const mb = Number(bytes || 0) / (1024 * 1024);
@@ -758,14 +760,8 @@ function fmtBytesMB(bytes) {
 
 function updateLogTrimPreview() {
   if (!currentTrimInfo || !currentTrimInfo.points.length) return;
-  const startSlider = document.getElementById("lt-start-range");
-  const endSlider = document.getElementById("lt-end-range");
-  let sVal = Number(startSlider.value);
-  let eVal = Number(endSlider.value);
-  if (sVal > eVal) {
-    sVal = eVal;
-    startSlider.value = String(sVal);
-  }
+  const sVal = Math.max(0, Math.min(100, Math.round(trimStartPct)));
+  const eVal = Math.max(sVal, Math.min(100, Math.round(trimEndPct)));
 
   const pts = currentTrimInfo.points;
   const pStart = pts[Math.min(sVal, pts.length - 1)];
@@ -776,16 +772,83 @@ function updateLogTrimPreview() {
   const savedBytes = Math.max(0, currentTrimInfo.total_bytes - keptBytes);
   const keptLines = Math.max(1, pEnd.index - pStart.index + 1);
 
-  document.getElementById("lt-start-ts").textContent = pStart.ts || currentTrimInfo.start_ts;
-  document.getElementById("lt-end-ts").textContent = pEnd.ts || currentTrimInfo.end_ts;
+  const sTs = pStart.ts || currentTrimInfo.start_ts;
+  const eTs = pEnd.ts || currentTrimInfo.end_ts;
+
+  document.getElementById("lt-start-ts").textContent = sTs;
+  document.getElementById("lt-end-ts").textContent = eTs;
+  document.getElementById("lt-window-pill").textContent = `${sTs}  →  ${eTs}`;
   document.getElementById("lt-est-mb").textContent = fmtBytesMB(keptBytes);
   document.getElementById("lt-saved-mb").textContent = fmtBytesMB(savedBytes);
   document.getElementById("lt-kept-lines").textContent = `${keptLines.toLocaleString()} / ${currentTrimInfo.total_lines.toLocaleString()}`;
 
+  document.getElementById("lt-handle-start").style.left = `${sVal}%`;
+  document.getElementById("lt-handle-end").style.left = `${eVal}%`;
   const fill = document.getElementById("lt-visual-fill");
   fill.style.left = `${sVal}%`;
-  fill.style.width = `${Math.max(1, eVal - sVal)}%`;
+  fill.style.width = `${Math.max(0, eVal - sVal)}%`;
 }
+
+(function initSingleTrackLogTrimmer() {
+  const track = document.getElementById("lt-dual-track");
+  const hStart = document.getElementById("lt-handle-start");
+  const hEnd = document.getElementById("lt-handle-end");
+  if (!track || !hStart || !hEnd) return;
+
+  let activeHandle = null; // "start" | "end"
+
+  function pctFromClientX(clientX) {
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+  }
+
+  function applyDrag(clientX) {
+    const pct = pctFromClientX(clientX);
+    if (activeHandle === "start") {
+      trimStartPct = Math.min(pct, trimEndPct);
+    } else if (activeHandle === "end") {
+      trimEndPct = Math.max(pct, trimStartPct);
+    }
+    updateLogTrimPreview();
+  }
+
+  hStart.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    activeHandle = "start";
+    hStart.classList.add("active");
+    hStart.setPointerCapture(e.pointerId);
+  });
+
+  hEnd.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    activeHandle = "end";
+    hEnd.classList.add("active");
+    hEnd.setPointerCapture(e.pointerId);
+  });
+
+  track.addEventListener("pointerdown", (e) => {
+    const pct = pctFromClientX(e.clientX);
+    const distStart = Math.abs(pct - trimStartPct);
+    const distEnd = Math.abs(pct - trimEndPct);
+    activeHandle = distStart <= distEnd ? "start" : "end";
+    (activeHandle === "start" ? hStart : hEnd).classList.add("active");
+    track.setPointerCapture(e.pointerId);
+    applyDrag(e.clientX);
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    if (!activeHandle) return;
+    applyDrag(e.clientX);
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (!activeHandle) return;
+    hStart.classList.remove("active");
+    hEnd.classList.remove("active");
+    activeHandle = null;
+  });
+})();
 
 document.getElementById("btn-qa-trim-logs").addEventListener("click", async () => {
   if (state.selectedSessionIdx === null || !state.qaSessions[state.selectedSessionIdx]) {
@@ -797,27 +860,13 @@ document.getElementById("btn-qa-trim-logs").addEventListener("click", async () =
     document.getElementById("lt-pkg-badge").textContent = `(${currentTrimInfo.package})`;
     document.getElementById("lt-summary-top").textContent =
       `Total Duration: ${currentTrimInfo.duration_str}  |  Window: ${currentTrimInfo.start_ts} -> ${currentTrimInfo.end_ts}  |  Full Size: ${fmtBytesMB(currentTrimInfo.total_bytes)}`;
-    document.getElementById("lt-start-range").value = "0";
-    document.getElementById("lt-end-range").value = "100";
+    trimStartPct = 0;
+    trimEndPct = 100;
     updateLogTrimPreview();
     document.getElementById("log-trim-modal").classList.remove("hidden");
   } catch (err) {
     await message(String(err), { title: "Trim App Logs Error", kind: "warning" });
   }
-});
-
-document.getElementById("lt-start-range").addEventListener("input", () => {
-  const s = document.getElementById("lt-start-range");
-  const e = document.getElementById("lt-end-range");
-  if (Number(s.value) > Number(e.value)) e.value = s.value;
-  updateLogTrimPreview();
-});
-
-document.getElementById("lt-end-range").addEventListener("input", () => {
-  const s = document.getElementById("lt-start-range");
-  const e = document.getElementById("lt-end-range");
-  if (Number(e.value) < Number(s.value)) s.value = e.value;
-  updateLogTrimPreview();
 });
 
 document.getElementById("btn-lt-cancel").addEventListener("click", () => {
@@ -829,8 +878,8 @@ document.querySelector("#log-trim-modal .modal-backdrop").addEventListener("clic
 
 document.getElementById("btn-lt-save").addEventListener("click", async () => {
   if (!currentTrimInfo) return;
-  const sVal = Number(document.getElementById("lt-start-range").value);
-  const eVal = Number(document.getElementById("lt-end-range").value);
+  const sVal = Math.max(0, Math.min(100, Math.round(trimStartPct)));
+  const eVal = Math.max(sVal, Math.min(100, Math.round(trimEndPct)));
   const pts = currentTrimInfo.points;
   const startIdx = pts[Math.min(sVal, pts.length - 1)].index;
   const endIdx = pts[Math.min(eVal, pts.length - 1)].index;

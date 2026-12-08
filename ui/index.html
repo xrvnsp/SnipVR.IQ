@@ -307,20 +307,18 @@
       <div id="lt-summary-top" class="lt-summary-top">Total Duration: -- | Full Size: -- MB</div>
 
       <div class="lt-slider-block">
-        <div class="lt-slider-head">
-          <span>START TIME</span>
-          <strong id="lt-start-ts">--:--:--</strong>
+        <div class="lt-pill-row">
+          <div id="lt-window-pill" class="lt-window-pill">--:--:-- &#8594; --:--:--</div>
         </div>
-        <input id="lt-start-range" type="range" min="0" max="100" value="0" class="lt-range" />
-
-        <div class="lt-slider-head" style="margin-top: 10px;">
-          <span>END TIME</span>
-          <strong id="lt-end-ts">--:--:--</strong>
-        </div>
-        <input id="lt-end-range" type="range" min="0" max="100" value="100" class="lt-range" />
-
-        <div class="lt-visual-track">
-          <div id="lt-visual-fill" class="lt-visual-fill" style="left: 0%; width: 100%;"></div>
+        <div class="lt-single-bar-row">
+          <span id="lt-start-ts" class="lt-edge-ts">--:--:--</span>
+          <div id="lt-dual-track" class="lt-dual-track">
+            <div class="lt-track-rail"></div>
+            <div id="lt-visual-fill" class="lt-visual-fill" style="left: 0%; width: 100%;"></div>
+            <div id="lt-handle-start" class="lt-handle" style="left: 0%;" title="Drag Start Trim"><span></span></div>
+            <div id="lt-handle-end" class="lt-handle" style="left: 100%;" title="Drag End Trim"><span></span></div>
+          </div>
+          <span id="lt-end-ts" class="lt-edge-ts">--:--:--</span>
         </div>
       </div>
 

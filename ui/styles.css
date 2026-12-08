@@ -1262,3 +1262,104 @@ html, body {
 .lt-val-mint {
   color: var(--mint);
 }
+
+/* ============================================================
+   Single-Track Dual-Handle Log Trimmer (Media Player Style)
+   ============================================================ */
+.lt-pill-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.lt-window-pill {
+  background: var(--surface-alt);
+  color: var(--yellow);
+  border: 2px solid var(--border-col);
+  box-shadow: 2px 2px 0px var(--shadow-col);
+  padding: 4px 14px;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.lt-single-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 4px;
+}
+
+.lt-edge-ts {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--ink);
+  min-width: 64px;
+  text-align: center;
+  user-select: none;
+}
+
+.lt-dual-track {
+  position: relative;
+  flex: 1;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.lt-track-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7px;
+  background: var(--surface-alt);
+  border: 1.5px solid var(--outline-col);
+  border-radius: 4px;
+}
+
+.lt-dual-track .lt-visual-fill {
+  position: absolute;
+  height: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--cyan);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.lt-handle {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 28px;
+  background: var(--cyan);
+  border: 2px solid var(--border-col);
+  border-radius: 4px;
+  box-shadow: 2px 2px 0px var(--shadow-col);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  z-index: 2;
+  transition: background 0.1s ease, transform 0.08s ease;
+}
+
+.lt-handle span {
+  width: 2px;
+  height: 12px;
+  background: #111111;
+  border-radius: 1px;
+}
+
+.lt-handle:hover,
+.lt-handle.active {
+  background: var(--yellow);
+  transform: translate(-50%, -50%) scale(1.08);
+  z-index: 3;
+}
