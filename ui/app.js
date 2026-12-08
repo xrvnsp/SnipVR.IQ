@@ -1,3 +1,6 @@
+const APP_VERSION = "2.1.0";
+const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { open, save, message, ask } = window.__TAURI__.dialog;
@@ -1011,6 +1014,7 @@ document.getElementById("btn-dev-wifi-on").addEventListener("click", async () =>
     hideProgress();
     setFooter(res);
     await refreshQuestStatus();
+  checkForAppUpdates();
     await message(res, { title: "Wireless ADB Enabled", kind: "info" });
   } catch (err) {
     hideProgress();
@@ -1238,5 +1242,36 @@ if (themeSelect) {
     if (!isNaN(w)) localStorage.setItem("snipvr_preview_width", String(w));
   });
 })();
+
+
+// ------------------------------------------------------------
+// Lightweight GitHub Release Update Checker (Zero-Key, Non-Blocking)
+// ------------------------------------------------------------
+function compareSemver(a, b) {
+  const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+async function checkForAppUpdates() {
+  try {
+    const resp = await fetch(GITHUB_RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const latestTag = data.tag_name || "";
+    const htmlUrl = data.html_url || "https://github.com/xrvnsp/SnipVR.IQ/releases/latest";
+    if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
+      const pill = document.getElementById("btn-update-pill");
+      if (pill) {
+        pill.textContent = `⬆ Update ${latestTag}`;
+        pill.classList.remove("hidden");
+        pill.onclick = () => invoke("open_url", { url: htmlUrl });
+      }
+    }
+  } catch (_) {}
+}
 
 init();

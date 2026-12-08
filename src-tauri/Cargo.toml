@@ -1,6 +1,6 @@
 [package]
 name = "snipvr-iq"
-version = "2.0.0"
+version = "2.1.0"
 description = "Built for developers who magically become video editors every Friday at 5 PM because the client asked for a quick demo."
 authors = ["SP"]
 edition = "2021"

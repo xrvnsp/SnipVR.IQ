@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to **SnipVR.IQ** are documented in this file.
+
+## [2.1.0] - 2026-12-08
+
+### Added
+- **Clean 3-Tab Workspace:** Reorganized UI into **Trim & Export**, **QA**, and **Dev** tabs with a compact live Quest status pill (**USB / Wi-Fi**, **Battery %**, **Free Storage GB**, and latest video count).
+- **Dev Tab & Quest App Manager:** One-click **Wireless ADB (Wi-Fi)** enable/disconnect, global drag-and-drop **APK Sideloader** (`adb install -r -d`) with automatic app launch after install, and **Quest App Manager** sorted by latest installed (with `LATEST INSTALLED` badge, `RUNNING`/`STOPPED` state, and Launch / Force Stop / Clear Data / Uninstall controls).
+- **QA `<49 MB` Video Compression:** 2-pass `libx264` compression targeting strictly under 49 MB for upload limits, with progressive resolution/FPS scaling for long recordings, automatic overshoot correction, and an optional auto-compress toggle for pulled videos (saved inside `QA/YYYY-MM-DD/Videos`).
+- **QA Live Debug Log Stream:** `Start / Stop Live Debug Log` streams `adb logcat -v threadtime` directly to disk with near-zero RAM growth and live line/MB counters.
+- **Single-Track Dual-Handle Log Trimmer:** Trim any captured app log session with two draggable handles on a single bar, live MB size & space-saved estimates, saving straight into `QA/YYYY-MM-DD/Logs`.
+- **Resizable Cut Preview:** Drag the vertical splitter sideways to enlarge Start & End preview frames (width persisted across sessions).
+- **11 Neo-Brutalist Themes & High-Legibility Icon:** Synthwave Brutal + 10 eye-pleasing dark/light themes, plus high-contrast Neon Mint VR Scissors icon wired to both `.exe` and NSIS installer.
+- **Automated Releases & Update Check:** GitHub Actions release workflow (`.github/workflows/release.yml`), `bump_version.ps1` helper, and automatic in-app GitHub Release update notification pill.
+
+### Fixed
+- **Lower RAM Footprint:** Logcat scanning now runs only on the **QA** tab, writes raw logcat to disk instead of RAM, sends only a 400-line preview to WebView2, and frees log memory when switching tabs.
+- **`adb.exe` Overwrite Lock:** Added NSIS pre-install hook (`installer_hooks.nsh`), `adb kill-server` on app exit, and automatic process stop in `build_tauri_windows.ps1`.
+- **Readable Quest Video Dates:** Quest VideoShots picker now displays human-readable dates and times alongside file sizes.
+
+## [2.0.0] - 2026-12-04
+
+### Added
+- Initial native **Rust + Tauri v2** Windows port of SnipVR.IQ with strict Meta Quest 3-dot intro & black-fade outro trimming, OVR Metrics HUD & audio QA checks, Quest USB video/screenshot tools, and shared Cargo build caching.

@@ -1,0 +1,70 @@
+name: Release SnipVR.IQ (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI v2
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+
+      - name: Bundle FFmpeg and Google ADB
+        shell: pwsh
+        run: |
+          $BinDir = "src-tauri/binaries"
+          New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+
+          Write-Host "Downloading FFmpeg..."
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
+          $ff = Get-ChildItem "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item $ff.FullName -Destination "$BinDir/ffmpeg.exe" -Force
+
+          Write-Host "Downloading Google ADB Platform-Tools..."
+          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "adb.zip"
+          Expand-Archive -Path "adb.zip" -DestinationPath "adb_tmp" -Force
+          foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+            Copy-Item "adb_tmp/platform-tools/$f" -Destination "$BinDir/$f" -Force
+          }
+
+      - name: Build Tauri NSIS Installer & Portable Binary
+        working-directory: src-tauri
+        run: cargo tauri build --bundles nsis
+
+      - name: Stage Release Assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          Copy-Item "src-tauri/target/release/snipvr-iq.exe" -Destination "release-assets/SnipVR.IQ.exe" -Force
+          Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter "*.exe" | ForEach-Object {
+            Copy-Item $_.FullName -Destination "release-assets/$($_.Name)" -Force
+          }
+          Get-ChildItem "release-assets"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*.exe
+          generate_release_notes: true

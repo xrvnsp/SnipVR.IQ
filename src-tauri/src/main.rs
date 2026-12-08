@@ -45,6 +45,22 @@ fn get_default_export_dir() -> String {
         .to_string()
 }
 
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Invalid URL".into());
+    }
+    #[cfg(windows)]
+    {
+        Command::new("explorer")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
     let _ = fs::create_dir_all(&path);
@@ -623,6 +639,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_default_export_dir,
             open_folder,
+            open_url,
             expand_video_paths,
             cmd_analyze_video,
             cmd_get_frame_thumb,
