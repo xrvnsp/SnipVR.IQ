@@ -660,3 +660,254 @@ pub fn trim_video(
     }
     Ok(())
 }
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompressResult {
+    pub input_path: String,
+    pub output_path: String,
+    pub original_mb: f64,
+    pub compressed_mb: f64,
+    pub skipped: bool,
+    pub resolution_scaled: bool,
+}
+
+fn run_ffmpeg_pass_with_progress(
+    app: &AppHandle,
+    ffmpeg: &Path,
+    args: &[String],
+    dur: f64,
+    label_prefix: &str,
+    pct_offset: f64,
+    pct_span: f64,
+) -> Result<(), String> {
+    let mut cmd = Command::new(ffmpeg);
+    hide_console(&mut cmd);
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to start FFmpeg compression: {e}"))?;
+
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().flatten() {
+            let l = line.trim();
+            if let Some(us_str) = l.strip_prefix("out_time_us=") {
+                if let Ok(us) = us_str.parse::<f64>() {
+                    let frac = ((us / 1_000_000.0) / dur).clamp(0.0, 1.0);
+                    let pct = (pct_offset + frac * pct_span).clamp(0.0, 100.0);
+                    let _ = app.emit(
+                        "progress",
+                        ProgressEvent {
+                            kind: "compress".into(),
+                            label: format!("{} — {:.0}%", label_prefix, pct),
+                            percent: pct,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    let status = child.wait().map_err(|e| format!("FFmpeg wait error: {e}"))?;
+    if !status.success() {
+        return Err("FFmpeg compression pass failed. Verify the input video is readable.".into());
+    }
+    Ok(())
+}
+
+pub fn compress_video_to_target_mb(
+    app: &AppHandle,
+    temp_dir: &Path,
+    input_path: &str,
+    output_path: &str,
+    target_mb: f64,
+) -> Result<CompressResult, String> {
+    let orig_bytes = std::fs::metadata(input_path)
+        .map_err(|e| format!("Cannot read video file: {e}"))?
+        .len();
+    let original_mb = ((orig_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0;
+
+    if original_mb <= target_mb {
+        return Ok(CompressResult {
+            input_path: input_path.to_string(),
+            output_path: input_path.to_string(),
+            original_mb,
+            compressed_mb: original_mb,
+            skipped: true,
+            resolution_scaled: false,
+        });
+    }
+
+    let ffmpeg = find_binary(app, "ffmpeg.exe");
+    let (duration, _src_w, src_h) = probe_duration_and_dims(&ffmpeg, input_path)?;
+    let dur = duration.max(1.0);
+
+    // Reserve ~1.2 MB headroom for MP4 muxing overhead so final size stays strictly under target_mb
+    let safe_mb = (target_mb - 1.2).max(1.0);
+    let total_kbps = (safe_mb * 8192.0) / dur;
+    let audio_kbps: u32 = if total_kbps < 400.0 { 64 } else { 96 };
+    let video_kbps: u32 = ((total_kbps - audio_kbps as f64).max(180.0)).round() as u32;
+    let maxrate_kbps: u32 = ((video_kbps as f64) * 1.15).round() as u32;
+    let bufsize_kbps: u32 = video_kbps * 2;
+
+    let mut vf_filter: Option<String> = None;
+    let mut resolution_scaled = false;
+    if video_kbps < 750 && src_h > 540 {
+        vf_filter = Some("scale=-2:540,fps=30".into());
+        resolution_scaled = true;
+    } else if video_kbps < 1500 && src_h > 720 {
+        vf_filter = Some("scale=-2:720,fps=30".into());
+        resolution_scaled = true;
+    }
+
+    if let Some(parent) = Path::new(output_path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let in_name = Path::new(input_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| input_path.to_string());
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let pass_prefix = temp_dir
+        .join(format!("ffmpeg2pass_{}_{}", std::process::id(), stamp))
+        .to_string_lossy()
+        .to_string();
+    let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+    // Pass 1 (0% -> 45%)
+    let mut pass1_args: Vec<String> = vec![
+        "-y".into(),
+        "-i".into(),
+        input_path.into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "medium".into(),
+        "-b:v".into(),
+        format!("{}k", video_kbps),
+        "-maxrate".into(),
+        format!("{}k", maxrate_kbps),
+        "-bufsize".into(),
+        format!("{}k", bufsize_kbps),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+    ];
+    if let Some(ref vf) = vf_filter {
+        pass1_args.push("-vf".into());
+        pass1_args.push(vf.clone());
+    }
+    pass1_args.extend([
+        "-pass".into(),
+        "1".into(),
+        "-passlogfile".into(),
+        pass_prefix.clone(),
+        "-an".into(),
+        "-f".into(),
+        "mp4".into(),
+        "-progress".into(),
+        "pipe:1".into(),
+        "-nostats".into(),
+        "-loglevel".into(),
+        "warning".into(),
+        null_sink.into(),
+    ]);
+
+    run_ffmpeg_pass_with_progress(
+        app,
+        &ffmpeg,
+        &pass1_args,
+        dur,
+        &format!("Compressing {} (Pass 1/2)", in_name),
+        0.0,
+        45.0,
+    )?;
+
+    // Pass 2 (45% -> 100%)
+    let mut pass2_args: Vec<String> = vec![
+        "-y".into(),
+        "-i".into(),
+        input_path.into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "medium".into(),
+        "-b:v".into(),
+        format!("{}k", video_kbps),
+        "-maxrate".into(),
+        format!("{}k", maxrate_kbps),
+        "-bufsize".into(),
+        format!("{}k", bufsize_kbps),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+    ];
+    if let Some(ref vf) = vf_filter {
+        pass2_args.push("-vf".into());
+        pass2_args.push(vf.clone());
+    }
+    pass2_args.extend([
+        "-pass".into(),
+        "2".into(),
+        "-passlogfile".into(),
+        pass_prefix.clone(),
+        "-movflags".into(),
+        "+faststart".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        format!("{}k", audio_kbps),
+        "-progress".into(),
+        "pipe:1".into(),
+        "-nostats".into(),
+        "-loglevel".into(),
+        "warning".into(),
+        output_path.into(),
+    ]);
+
+    let pass2_res = run_ffmpeg_pass_with_progress(
+        app,
+        &ffmpeg,
+        &pass2_args,
+        dur,
+        &format!("Compressing {} (Pass 2/2)", in_name),
+        45.0,
+        55.0,
+    );
+
+    // Cleanup temporary 2-pass log files
+    let _ = std::fs::remove_file(format!("{}-0.log", pass_prefix));
+    let _ = std::fs::remove_file(format!("{}-0.log.mbtree", pass_prefix));
+
+    pass2_res?;
+
+    let comp_bytes = std::fs::metadata(output_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let compressed_mb = ((comp_bytes as f64) / (1024.0 * 1024.0) * 100.0).round() / 100.0;
+
+    let _ = app.emit(
+        "progress",
+        ProgressEvent {
+            kind: "compress".into(),
+            label: format!("Compressed {} ({:.1} MB -> {:.1} MB)", in_name, original_mb, compressed_mb),
+            percent: 100.0,
+        },
+    );
+
+    Ok(CompressResult {
+        input_path: input_path.to_string(),
+        output_path: output_path.to_string(),
+        original_mb,
+        compressed_mb,
+        skipped: false,
+        resolution_scaled,
+    })
+}

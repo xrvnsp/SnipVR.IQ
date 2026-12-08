@@ -599,6 +599,63 @@ document.getElementById("btn-qa-shots").addEventListener("click", async () => {
   }
 });
 
+
+// ------------------------------------------------------------
+// QA Video Compression (<49 MB, 2-Pass FFmpeg libx264)
+// ------------------------------------------------------------
+async function compressVideosUnder49MB(videoPaths) {
+  if (!videoPaths || !videoPaths.length) return [];
+  const summaryLines = [];
+  const outputPaths = [];
+
+  for (let i = 0; i < videoPaths.length; i++) {
+    const vp = videoPaths[i];
+    const fname = vp.split(/[\\/]/).pop();
+    showProgress(`Compressing (${i + 1}/${videoPaths.length}): ${fname}...`, 0);
+    setQaStatus(`Compressing ${fname} (<49 MB)...`);
+    try {
+      const res = await invoke("cmd_compress_video_49mb", { inputPath: vp, targetMb: 49.0 });
+      if (res.skipped) {
+        const line = `• ${fname}: already ${res.original_mb.toFixed(1)} MB (skipped)`;
+        summaryLines.push(line);
+        appendQaConsole(`[COMPRESS <49MB] ${line}`);
+        outputPaths.push(res.input_path);
+      } else {
+        const scaleNote = res.resolution_scaled ? " [scaled]" : "";
+        const line = `• ${fname}: ${res.original_mb.toFixed(1)} MB -> ${res.compressed_mb.toFixed(1)} MB${scaleNote}`;
+        summaryLines.push(line);
+        appendQaConsole(`[COMPRESS <49MB] ${line}\n  Saved: ${res.output_path}`);
+        outputPaths.push(res.output_path);
+      }
+    } catch (err) {
+      const line = `• ${fname}: FAILED (${err})`;
+      summaryLines.push(line);
+      appendQaConsole(`[COMPRESS ERROR] ${line}`);
+    }
+  }
+
+  hideProgress();
+  setQaStatus(`Compressed ${videoPaths.length} video(s) for <49 MB upload`);
+  setFooter(`Finished <49 MB compression for ${videoPaths.length} video(s).`);
+  await message(`Video Compression (<49 MB) Complete:\n\n${summaryLines.join("\n")}`, {
+    title: "QA Video Compression (<49 MB)",
+    kind: "info",
+  });
+  return outputPaths;
+}
+
+document.getElementById("btn-qa-compress").addEventListener("click", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const picked = await open({
+    multiple: true,
+    defaultPath: `${state.exportDir}\\QA\\${today}\\Videos`,
+    filters: [{ name: "Videos", extensions: ["mp4", "mov", "mkv", "avi"] }],
+  });
+  if (!picked) return;
+  const arr = Array.isArray(picked) ? picked : [picked];
+  await compressVideosUnder49MB(arr);
+});
+
 document.getElementById("btn-qa-vids").addEventListener("click", async () => {
   setQaStatus("Pulling today's videos...");
   try {
@@ -606,6 +663,9 @@ document.getElementById("btn-qa-vids").addEventListener("click", async () => {
     if (pulled.length) {
       setQaStatus(`Pulled ${pulled.length} video(s) from today`);
       appendQaConsole(`\n=== Pulled ${pulled.length} video(s) ===\n` + pulled.join("\n"));
+      if (document.getElementById("chk-qa-auto-compress")?.checked) {
+        await compressVideosUnder49MB(pulled);
+      }
       const loadNow = await ask(`Pulled ${pulled.length} video(s) from today.\n\nLoad them into Trim & Export now?`, {
         title: "QA Videos Pulled",
       });

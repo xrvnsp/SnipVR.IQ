@@ -4,7 +4,7 @@ mod adb;
 mod analyzer;
 
 use adb::{AppLogSession, LogScanResponse, QuestAppItem, QuestStatus, QuestVideoItem};
-use analyzer::AnalysisResult;
+use analyzer::{AnalysisResult, CompressResult};
 use chrono::Local;
 use serde::Serialize;
 use std::fs::{self, File};
@@ -104,6 +104,34 @@ async fn cmd_get_frame_thumb(app: AppHandle, video_path: String, time_sec: f64) 
     tauri::async_runtime::spawn_blocking(move || {
         let ffmpeg = analyzer::find_binary(&app, "ffmpeg.exe");
         Ok(analyzer::extract_frame_jpeg_b64(&ffmpeg, &video_path, time_sec))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+
+#[tauri::command]
+async fn cmd_compress_video_49mb(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input_path: String,
+    target_mb: Option<f64>,
+) -> Result<CompressResult, String> {
+    let p = Path::new(&input_path);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "video".into());
+    let parent = p.parent().unwrap_or_else(|| Path::new("."));
+    let out_path = parent
+        .join(format!("{}_49mb.mp4", stem))
+        .to_string_lossy()
+        .to_string();
+    let tdir = state.temp_dir.clone();
+    let limit = target_mb.unwrap_or(49.0);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        analyzer::compress_video_to_target_mb(&app, &tdir, &input_path, &out_path, limit)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -454,6 +482,7 @@ fn main() {
             cmd_analyze_video,
             cmd_get_frame_thumb,
             cmd_trim_video,
+            cmd_compress_video_49mb,
             cmd_quest_status,
             cmd_list_quest_videos,
             cmd_pull_quest_videos_temp,
