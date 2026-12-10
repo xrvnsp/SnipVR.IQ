@@ -1363,3 +1363,223 @@ html, body {
   transform: translate(-50%, -50%) scale(1.08);
   z-index: 3;
 }
+
+/* ============================================================
+   Dev Tab APK Drag-and-Drop Zone & Bug Repro Timeline Modal
+   ============================================================ */
+.apk-drop-zone {
+  background: var(--apk-bg);
+  border: 2.5px dashed var(--orange);
+  padding: 14px 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.apk-drop-zone:hover,
+.apk-drop-zone.drag-over {
+  background: rgba(251, 146, 60, 0.22);
+  border-color: var(--yellow);
+  transform: translate(-1px, -1px);
+}
+
+.apk-drop-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--ink);
+  letter-spacing: 0.3px;
+}
+
+.apk-drop-sub {
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.apk-drop-zone code {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1.5px solid var(--outline-col);
+  padding: 0 4px;
+  font-family: Consolas, monospace;
+}
+
+.repro-card {
+  width: 720px;
+  max-width: 94vw;
+  max-height: 82vh;
+}
+
+.repro-list {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 2.5px solid var(--border-col);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 220px;
+  max-height: 46vh;
+  user-select: text;
+}
+
+.repro-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1.5px solid var(--outline-col);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.repro-row.err {
+  background: var(--row-warn-bg);
+  color: var(--row-warn-ink);
+  border-color: var(--coral);
+}
+
+.repro-num {
+  font-weight: 900;
+  color: var(--muted);
+  min-width: 24px;
+}
+
+.repro-ts {
+  font-family: Consolas, monospace;
+  font-weight: 800;
+  color: var(--yellow);
+  white-space: nowrap;
+}
+
+.repro-cat {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  background: var(--surface-alt);
+  color: var(--cyan);
+  border: 1.5px solid var(--border-col);
+  white-space: nowrap;
+}
+
+.repro-row.err .repro-cat {
+  background: var(--coral);
+  color: #111111;
+}
+
+.repro-msg {
+  flex: 1;
+  font-family: Consolas, monospace;
+  word-break: break-word;
+}
+
+/* ============================================================
+   Neo-Brutalist Themed Popup Dialog (Replaces Windows Popups)
+   ============================================================ */
+.neo-dialog-modal {
+  z-index: 2500;
+}
+
+.neo-dialog-card {
+  width: 480px;
+  max-width: 92vw;
+  max-height: 82vh;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 3px solid var(--border-col);
+  box-shadow: 8px 8px 0px var(--shadow-col);
+  animation: neoPopIn 0.11s ease-out;
+}
+
+@keyframes neoPopIn {
+  from {
+    opacity: 0;
+    transform: translate(-3px, -3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+.neo-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 3px solid var(--border-col);
+  background: var(--cyan);
+  color: #111111;
+}
+
+.neo-dialog-card.kind-success .neo-dialog-head {
+  background: var(--mint);
+  color: #111111;
+}
+
+.neo-dialog-card.kind-warning .neo-dialog-head {
+  background: var(--orange);
+  color: #111111;
+}
+
+.neo-dialog-card.kind-error .neo-dialog-head {
+  background: var(--coral);
+  color: #111111;
+}
+
+.neo-dialog-card.kind-confirm .neo-dialog-head {
+  background: var(--yellow);
+  color: #111111;
+}
+
+.neo-dialog-badge {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  padding: 2px 7px;
+  background: #111111;
+  color: #FFFFFF;
+  border: 2px solid #111111;
+  white-space: nowrap;
+}
+
+.neo-dialog-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.neo-dialog-body {
+  padding: 16px 16px 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  max-height: 52vh;
+  user-select: text;
+}
+
+.neo-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--surface-alt);
+  border-top: 2.5px solid var(--border-col);
+}
+
+.neo-dialog-actions .btn {
+  min-width: 82px;
+}

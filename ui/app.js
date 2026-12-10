@@ -3,7 +3,139 @@ const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/relea
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const { open, save, message, ask } = window.__TAURI__.dialog;
+const { open, save } = window.__TAURI__.dialog;
+
+// ============================================================
+// Neo-Brutalist Themed Popup Dialog (Replaces Windows MessageBox)
+// ============================================================
+let _neoDialogQueue = Promise.resolve();
+
+function _resolveNeoKind(title, kind, isConfirm) {
+  if (isConfirm) return "confirm";
+  const k = String(kind || "").toLowerCase();
+  if (k === "error" || k === "warning" || k === "success") return k;
+  const t = String(title || "").toLowerCase();
+  if (t.includes("error") || t.includes("failed")) return "error";
+  if (t.includes("warning")) return "warning";
+  if (
+    t.includes("complete") ||
+    t.includes("installed") ||
+    t.includes("saved") ||
+    t.includes("copied") ||
+    t.includes("enabled")
+  ) {
+    return "success";
+  }
+  return "info";
+}
+
+function _showNeoDialog({ text, title = "SnipVR.IQ", kind = "info", isConfirm = false, okLabel, cancelLabel }) {
+  const run = () =>
+    new Promise((resolve) => {
+      const modal = document.getElementById("neo-dialog-modal");
+      const backdrop = document.getElementById("neo-dialog-backdrop");
+      const card = document.getElementById("neo-dialog-card");
+      const badge = document.getElementById("neo-dialog-badge");
+      const titleEl = document.getElementById("neo-dialog-title");
+      const bodyEl = document.getElementById("neo-dialog-body");
+      const okBtn = document.getElementById("neo-dialog-ok");
+      const cancelBtn = document.getElementById("neo-dialog-cancel");
+
+      if (!modal || !card || !okBtn) {
+        resolve(isConfirm ? false : undefined);
+        return;
+      }
+
+      const resolvedKind = _resolveNeoKind(title, kind, isConfirm);
+      card.classList.remove("kind-info", "kind-success", "kind-warning", "kind-error", "kind-confirm");
+      card.classList.add(`kind-${resolvedKind}`);
+
+      const badgeMap = {
+        info: "i INFO",
+        success: "✓ DONE",
+        warning: "! WARN",
+        error: "✕ ERROR",
+        confirm: "? CONFIRM",
+      };
+      badge.textContent = badgeMap[resolvedKind] || "i INFO";
+      titleEl.textContent = title || "SnipVR.IQ";
+      bodyEl.textContent = String(text ?? "");
+
+      okBtn.className = "btn";
+      const isDestructive =
+        isConfirm &&
+        /uninstall|clear|delete|remove/i.test(`${title} ${text}`);
+      if (resolvedKind === "error" || isDestructive) {
+        okBtn.classList.add("btn-coral");
+      } else if (resolvedKind === "warning") {
+        okBtn.classList.add("btn-orange");
+      } else if (resolvedKind === "info") {
+        okBtn.classList.add("btn-cyan");
+      } else {
+        okBtn.classList.add("btn-mint");
+      }
+
+      okBtn.textContent = okLabel || (isConfirm ? "Yes" : "OK");
+      cancelBtn.textContent = cancelLabel || "No";
+      cancelBtn.classList.toggle("hidden", !isConfirm);
+
+      const finish = (val) => {
+        modal.classList.add("hidden");
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        backdrop.removeEventListener("click", onCancel);
+        window.removeEventListener("keydown", onKey);
+        resolve(isConfirm ? Boolean(val) : undefined);
+      };
+
+      const onOk = () => finish(true);
+      const onCancel = () => finish(false);
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        }
+      };
+
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      backdrop.addEventListener("click", onCancel);
+      window.addEventListener("keydown", onKey);
+
+      modal.classList.remove("hidden");
+      setTimeout(() => okBtn.focus(), 10);
+    });
+
+  const next = _neoDialogQueue.then(run, run);
+  _neoDialogQueue = next.catch(() => {});
+  return next;
+}
+
+function message(text, opts = {}) {
+  const o = typeof opts === "string" ? { title: opts } : opts || {};
+  return _showNeoDialog({
+    text,
+    title: o.title || "SnipVR.IQ",
+    kind: o.kind || "info",
+    isConfirm: false,
+    okLabel: o.okLabel || "OK",
+  });
+}
+
+function ask(text, opts = {}) {
+  const o = typeof opts === "string" ? { title: opts } : opts || {};
+  return _showNeoDialog({
+    text,
+    title: o.title || "Confirm",
+    kind: "confirm",
+    isConfirm: true,
+    okLabel: o.okLabel || "Yes",
+    cancelLabel: o.cancelLabel || "No",
+  });
+}
 
 const state = {
   exportDir: "",
@@ -905,6 +1037,89 @@ document.getElementById("btn-lt-save").addEventListener("click", async () => {
   }
 });
 
+
+// ------------------------------------------------------------
+// QA Bug Repro Steps Timeline Extractor
+// ------------------------------------------------------------
+let currentReproReport = null;
+
+document.getElementById("btn-qa-repro").addEventListener("click", async () => {
+  if (state.selectedSessionIdx === null || !state.qaSessions[state.selectedSessionIdx]) {
+    await message("Click 'Pull Last App Run Logs' first and select an app session row.", { title: "Select a Session" });
+    return;
+  }
+  try {
+    currentReproReport = await invoke("cmd_qa_extract_repro_steps", { sessionIndex: state.selectedSessionIdx });
+    document.getElementById("repro-pkg-badge").textContent = `(${currentReproReport.package})`;
+    document.getElementById("repro-summary-top").textContent =
+      `Session: ${currentReproReport.window} (${currentReproReport.duration_str})  |  Extracted Steps: ${currentReproReport.steps.length}`;
+    const listEl = document.getElementById("repro-steps-list");
+    listEl.innerHTML = "";
+    if (!currentReproReport.steps.length) {
+      listEl.innerHTML = `<div class="repro-row"><div class="repro-msg">No high-signal lifecycle, scene, UI, or error events found in this session. Add <strong>Debug.Log("[QA_STEP] ...")</strong> in Unity for exact step-by-step trails.</div></div>`;
+    } else {
+      for (const st of currentReproReport.steps) {
+        const row = document.createElement("div");
+        row.className = `repro-row${st.is_error ? " err" : ""}`;
+        const num = document.createElement("span");
+        num.className = "repro-num";
+        num.textContent = `${st.step_num}.`;
+        const ts = document.createElement("span");
+        ts.className = "repro-ts";
+        ts.textContent = st.ts;
+        const cat = document.createElement("span");
+        cat.className = "repro-cat";
+        cat.textContent = st.category;
+        const msg = document.createElement("span");
+        msg.className = "repro-msg";
+        msg.textContent = st.summary;
+        row.append(num, ts, cat, msg);
+        listEl.appendChild(row);
+      }
+    }
+    document.getElementById("repro-modal").classList.remove("hidden");
+  } catch (err) {
+    await message(String(err), { title: "Bug Repro Timeline Error", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-repro-copy").addEventListener("click", async () => {
+  if (!currentReproReport) return;
+  try {
+    await navigator.clipboard.writeText(currentReproReport.markdown);
+    setFooter("Copied Bug Repro Timeline to clipboard — paste into Jira/Cliq!");
+    await message("Copied Bug Repro Timeline to clipboard! Press Ctrl+V to paste into your bug ticket.", {
+      title: "Copied Repro Steps",
+      kind: "info",
+    });
+  } catch (err) {
+    await message(`Could not copy to clipboard: ${err}`, { title: "Copy Error", kind: "warning" });
+  }
+});
+
+document.getElementById("btn-repro-save").addEventListener("click", async () => {
+  if (!currentReproReport) return;
+  try {
+    const outPath = await invoke("cmd_qa_save_repro_steps", {
+      package: currentReproReport.package,
+      markdown: currentReproReport.markdown,
+      exportDir: state.exportDir,
+    });
+    setQaStatus("Saved Bug Repro Timeline to QA folder");
+    appendQaConsole(`\n[REPRO TIMELINE SAVED] ${outPath}`);
+    await message(`Saved Bug Repro Timeline to QA folder:\n${outPath}`, { title: "Repro Timeline Saved", kind: "info" });
+  } catch (err) {
+    await message(String(err), { title: "Save Repro Error", kind: "error" });
+  }
+});
+
+document.getElementById("btn-repro-close").addEventListener("click", () => {
+  document.getElementById("repro-modal").classList.add("hidden");
+});
+document.querySelector("#repro-modal .modal-backdrop").addEventListener("click", () => {
+  document.getElementById("repro-modal").classList.add("hidden");
+});
+
 document.getElementById("btn-qa-save-sess").addEventListener("click", async () => {
   if (state.selectedSessionIdx === null || !state.qaSessions[state.selectedSessionIdx]) {
     await message("Click 'Pull Last App Run Logs' first and select a session row.", { title: "Select a Session" });
@@ -1156,6 +1371,7 @@ async function pickAndInstallApk() {
 }
 
 document.getElementById("btn-dev-apk").addEventListener("click", pickAndInstallApk);
+document.getElementById("dev-apk-drop-zone").addEventListener("click", pickAndInstallApk);
 
 // ------------------------------------------------------------
 // Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
@@ -1171,10 +1387,18 @@ async function init() {
 
   // Native Tauri v2 Drag-and-Drop (zero crashes on Win64!)
   const dz = document.getElementById("drop-zone");
-  await listen("tauri://drag-enter", () => dz.classList.add("drag-over"));
-  await listen("tauri://drag-leave", () => dz.classList.remove("drag-over"));
+  const apkDz = document.getElementById("dev-apk-drop-zone");
+  await listen("tauri://drag-enter", () => {
+    if (dz) dz.classList.add("drag-over");
+    if (apkDz) apkDz.classList.add("drag-over");
+  });
+  await listen("tauri://drag-leave", () => {
+    if (dz) dz.classList.remove("drag-over");
+    if (apkDz) apkDz.classList.remove("drag-over");
+  });
   await listen("tauri://drag-drop", async (ev) => {
-    dz.classList.remove("drag-over");
+    if (dz) dz.classList.remove("drag-over");
+    if (apkDz) apkDz.classList.remove("drag-over");
     const paths = ev.payload?.paths || [];
     if (!paths.length) return;
     const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));

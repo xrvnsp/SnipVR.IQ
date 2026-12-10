@@ -179,6 +179,7 @@
           </label>
           <button id="btn-qa-save-sess" class="btn btn-xs btn-yellow">Save Selected Session Log</button>
           <button id="btn-qa-trim-logs" class="btn btn-xs btn-cyan">Trim App Logs</button>
+          <button id="btn-qa-repro" class="btn btn-xs btn-lilac">Bug Repro Steps</button>
           <button id="btn-qa-save-full" class="btn btn-xs btn-white">Save Full Device Log</button>
         </div>
         <span class="label-muted">Select an app &amp; time window below</span>
@@ -225,10 +226,13 @@
           </div>
         </div>
 
-        <!-- APK Sideloader Card -->
+        <!-- APK Sideloader Card with Dedicated Drag & Drop Zone -->
         <div class="dev-card">
           <div class="dev-card-title">APK SIDELOADER (DRAG &amp; DROP)</div>
-          <p class="dev-card-desc">Drop any <code>.apk</code> anywhere on SnipVR.IQ or click below to install/update/downgrade (<code>adb install -r -d</code>) and <strong>auto-launch</strong> on Quest.</p>
+          <div id="dev-apk-drop-zone" class="apk-drop-zone" title="Drop .apk files here or click to browse">
+            <div class="apk-drop-title">⬇ DROP <code>.apk</code> HERE TO INSTALL &amp; AUTO-LAUNCH</div>
+            <div class="apk-drop-sub">Runs <code>adb install -r -d</code> &amp; launches automatically on Meta Quest (or click to browse)</div>
+          </div>
           <div class="btn-group">
             <button id="btn-dev-apk" class="btn btn-orange">Browse &amp; Install APK</button>
           </div>
@@ -344,6 +348,42 @@
           <button id="btn-lt-cancel" class="btn btn-white">Cancel</button>
           <button id="btn-lt-save" class="btn btn-mint">Save Trimmed Log (QA)</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Bug Repro Steps Timeline Modal -->
+  <div id="repro-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card repro-card">
+      <h3>BUG REPRO TIMELINE <span id="repro-pkg-badge" class="muted"></span></h3>
+      <div id="repro-summary-top" class="lt-summary-top">Session: --</div>
+      <div id="repro-steps-list" class="repro-list"></div>
+      <div class="modal-actions">
+        <span class="muted">Tip: Log <code>[QA_STEP]</code> in Unity for exact button/screen trails</span>
+        <div class="btn-group">
+          <button id="btn-repro-copy" class="btn btn-cyan">Copy for Ticket</button>
+          <button id="btn-repro-save" class="btn btn-mint">Save to QA</button>
+          <button id="btn-repro-close" class="btn btn-white">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Neo-Brutalist Themed Popup Dialog (Replaces Native Windows MessageBox) -->
+  <div id="neo-dialog-modal" class="modal neo-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="neo-dialog-title">
+    <div id="neo-dialog-backdrop" class="modal-backdrop"></div>
+    <div id="neo-dialog-card" class="modal-card neo-dialog-card kind-info">
+      <div class="neo-dialog-head">
+        <span id="neo-dialog-badge" class="neo-dialog-badge">INFO</span>
+        <span id="neo-dialog-title" class="neo-dialog-title">SnipVR.IQ</span>
+      </div>
+      <div id="neo-dialog-body" class="neo-dialog-body"></div>
+      <div class="neo-dialog-actions">
+        <button id="neo-dialog-cancel" class="btn btn-white hidden">No</button>
+        <button id="neo-dialog-ok" class="btn btn-mint">OK</button>
       </div>
     </div>
   </div>

@@ -538,6 +538,192 @@ fn cmd_qa_save_trimmed_session(
     })
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+struct ReproStep {
+    step_num: usize,
+    ts: String,
+    category: String,
+    summary: String,
+    is_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ReproReport {
+    package: String,
+    pid: String,
+    window: String,
+    duration_str: String,
+    steps: Vec<ReproStep>,
+    markdown: String,
+}
+
+#[tauri::command]
+fn cmd_qa_extract_repro_steps(
+    state: State<'_, AppState>,
+    session_index: usize,
+) -> Result<ReproReport, String> {
+    let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
+    let s = sessions
+        .get(session_index)
+        .ok_or("Invalid session index. Pull app logs first.")?;
+
+    let mut steps: Vec<ReproStep> = Vec::new();
+    let mut last_sig = String::new();
+
+    for ln in &s.lines {
+        let low = ln.to_lowercase();
+        let ts = extract_log_ts(ln);
+        // Extract message portion after tag:
+        let msg = if let Some(pos) = ln.find(": ") {
+            ln[pos + 2..].trim()
+        } else {
+            ln.trim()
+        };
+        if msg.is_empty() {
+            continue;
+        }
+
+        let (cat, is_err): (Option<&str>, bool) = if low.contains("[qa_step]") || low.contains("qa_step") {
+            (Some("QA STEP"), false)
+        } else if low.contains("fatal exception")
+            || low.contains("fatal signal")
+            || low.contains("anr in ")
+            || low.contains("nullreferenceexception")
+            || low.contains("exception:")
+            || low.contains("unhandled")
+            || low.contains("crash")
+            || low.contains("outofmemory")
+        {
+            (Some("CRASH / ERROR"), true)
+        } else if low.contains("start u0")
+            || low.contains("displayed ")
+            || low.contains("onapplicationpause")
+            || low.contains("onapplicationfocus")
+            || low.contains("activityresumed")
+        {
+            (Some("APP LIFECYCLE"), false)
+        } else if low.contains("scenemanager")
+            || low.contains("loadscene")
+            || low.contains("loading scene")
+            || low.contains("loaded scene")
+            || low.contains("unloadtime:")
+            || low.contains("loadlevel")
+        {
+            (Some("SCENE"), false)
+        } else if low.contains("onclick")
+            || low.contains("button")
+            || low.contains("clicked")
+            || low.contains("pressed")
+            || low.contains("selected")
+            || low.contains("opened ")
+            || low.contains("screen")
+            || low.contains("panel")
+            || low.contains("dialog")
+            || low.contains("menu")
+        {
+            (Some("UI ACTION"), false)
+        } else if low.contains("http")
+            || low.contains("api/")
+            || low.contains("login")
+            || low.contains("auth")
+            || low.contains("license")
+            || low.contains("token")
+            || low.contains("timeout")
+            || low.contains("socket")
+            || low.contains("network")
+        {
+            (Some("NETWORK / AUTH"), low.contains("fail") || low.contains("error") || low.contains("timeout"))
+        } else if low.contains("thermal")
+            || low.contains("lowmemory")
+            || low.contains("guardian")
+            || low.contains("boundary")
+            || low.contains("tracking lost")
+            || low.contains("permission")
+        {
+            (Some("HEADSET / OS"), low.contains("thermal") || low.contains("lowmemory"))
+        } else {
+            let parts: Vec<&str> = ln.split_whitespace().collect();
+            let level = parts.get(4).copied().unwrap_or("");
+            if level == "E" || level == "F" {
+                (Some("ERROR"), true)
+            } else {
+                (None, false)
+            }
+        };
+
+        if let Some(category) = cat {
+            let short_msg: String = msg.chars().take(160).collect();
+            let sig = format!("{}|{}", category, short_msg);
+            if sig == last_sig {
+                continue;
+            }
+            last_sig = sig;
+            steps.push(ReproStep {
+                step_num: steps.len() + 1,
+                ts: if ts.is_empty() { s.start_ts.clone() } else { ts },
+                category: category.to_string(),
+                summary: short_msg,
+                is_error: is_err,
+            });
+            if steps.len() >= 250 {
+                break;
+            }
+        }
+    }
+
+    let window = format!("{} -> {}", s.start_ts, s.end_ts);
+    let mut md = format!(
+        "### Bug Repro Timeline — `{}` (PID {})
+- **Session:** {} ({})
+- **Extracted Events:** {}
+
+",
+        s.package, s.pid, window, s.duration_str, steps.len()
+    );
+    if steps.is_empty() {
+        md.push_str("_No high-signal lifecycle, scene, UI, or error steps found in this session's logs. Tip: add `Debug.Log("[QA_STEP] ...")` in Unity for exact button/screen trails._
+");
+    } else {
+        for st in &steps {
+            let prefix = if st.is_error { "⚠ " } else { "" };
+            md.push_str(&format!(
+                "{}. `[{}]` **{}** — {}{}
+",
+                st.step_num, st.ts, st.category, prefix, st.summary
+            ));
+        }
+    }
+
+    Ok(ReproReport {
+        package: s.package.clone(),
+        pid: s.pid.clone(),
+        window,
+        duration_str: s.duration_str.clone(),
+        steps,
+        markdown: md,
+    })
+}
+
+#[tauri::command]
+fn cmd_qa_save_repro_steps(
+    package: String,
+    markdown: String,
+    export_dir: String,
+) -> Result<String, String> {
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let stamp = Local::now().format("%H%M%S").to_string();
+    let dest_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Logs");
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create QA Logs folder: {e}"))?;
+    let safe_pkg: String = package
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let out_path = dest_dir.join(format!("{}_repro_steps_{}.md", safe_pkg, stamp));
+    fs::write(&out_path, markdown).map_err(|e| format!("Failed to save repro steps: {e}"))?;
+    Ok(out_path.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn cmd_qa_save_session(
     state: State<'_, AppState>,
@@ -731,6 +917,8 @@ fn main() {
             cmd_qa_clear_cache,
             cmd_qa_get_session_trim_info,
             cmd_qa_save_trimmed_session,
+            cmd_qa_extract_repro_steps,
+            cmd_qa_save_repro_steps,
             cmd_qa_save_session,
             cmd_qa_save_full_log,
             cmd_qa_start_live_log,
