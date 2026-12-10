@@ -2,6 +2,12 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.2.0] - 2026-12-10
+### Added
+- **Neo-Brutalist Themed Popups**: Replaced native Windows `message`/`ask` dialogs with custom in-app Neo-Brutalist popups synced to the active theme, with color-coded status headers, selectable text, and keyboard shortcuts.
+- **Dev Tab APK Drag & Drop Area**: Added a dedicated drag-and-drop box inside the Dev tab's APK Sideloader card for installing and auto-launching `.apk` builds on Meta Quest.
+- **QA Bug Repro Timeline**: Added a one-click **Bug Repro Steps** extractor in the QA tab that builds a chronological numbered step list from session logs (including `[QA_STEP]` tags, scene loads, UI actions, lifecycle, network, and crashes/errors) with Copy for Ticket and Save to QA.
+
 ## [2.1.0] - 2026-12-08
 
 ### Added
