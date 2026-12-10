@@ -674,22 +674,16 @@ fn cmd_qa_extract_repro_steps(
 
     let window = format!("{} -> {}", s.start_ts, s.end_ts);
     let mut md = format!(
-        "### Bug Repro Timeline — `{}` (PID {})
-- **Session:** {} ({})
-- **Extracted Events:** {}
-
-",
+        "### Bug Repro Timeline — `{}` (PID {})\n- **Session:** {} ({})\n- **Extracted Events:** {}\n\n",
         s.package, s.pid, window, s.duration_str, steps.len()
     );
     if steps.is_empty() {
-        md.push_str("_No high-signal lifecycle, scene, UI, or error steps found in this session's logs. Tip: add `Debug.Log("[QA_STEP] ...")` in Unity for exact button/screen trails._
-");
+        md.push_str("_No high-signal lifecycle, scene, UI, or error steps found in this session's logs. Tip: add `Debug.Log(\"[QA_STEP] ...\")` in Unity for exact button/screen trails._\n");
     } else {
         for st in &steps {
             let prefix = if st.is_error { "⚠ " } else { "" };
             md.push_str(&format!(
-                "{}. `[{}]` **{}** — {}{}
-",
+                "{}. `[{}]` **{}** — {}{}\n",
                 st.step_num, st.ts, st.category, prefix, st.summary
             ));
         }
