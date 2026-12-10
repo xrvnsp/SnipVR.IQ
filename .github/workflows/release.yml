@@ -25,9 +25,8 @@ jobs:
           workspaces: src-tauri
 
       - name: Install Tauri CLI v2
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli
+        shell: pwsh
+        run: npm install -g @tauri-apps/cli@2
 
       - name: Bundle FFmpeg and Google ADB
         shell: pwsh
@@ -49,8 +48,9 @@ jobs:
           }
 
       - name: Build Tauri NSIS Installer & Portable Binary
+        shell: pwsh
         working-directory: src-tauri
-        run: cargo tauri build --bundles nsis
+        run: tauri build --bundles nsis
 
       - name: Stage Release Assets
         shell: pwsh
