@@ -72,6 +72,63 @@ fn run_adb(app: &AppHandle, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+fn run_adb_timeout(app: &AppHandle, args: &[&str], timeout_secs: u64) -> Result<String, String> {
+    let adb = find_binary(app, "adb.exe");
+    let mut cmd = Command::new(&adb);
+    hide_console(&mut cmd);
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ADB failed ({}): {e}", adb.display()))?;
+
+    let mut stdout_pipe = child.stdout.take().ok_or("Failed to capture ADB stdout")?;
+    let mut stderr_pipe = child.stderr.take().ok_or("Failed to capture ADB stderr")?;
+
+    let out_handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let start = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(timeout_secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "ADB timed out after {}s. Reconnect Quest USB/Wi-Fi and try again.",
+                        timeout_secs
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            Err(e) => return Err(format!("ADB wait error: {e}")),
+        }
+    };
+
+    let out_bytes = out_handle.join().unwrap_or_default();
+    let err_bytes = err_handle.join().unwrap_or_default();
+    if !status.success() {
+        let err = String::from_utf8_lossy(&err_bytes);
+        return Err(format!("ADB error: {}", err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out_bytes).to_string())
+}
+
 pub fn ensure_quest_connected(app: &AppHandle) -> Result<String, String> {
     let out = run_adb(app, &["devices"])?;
     for line in out.lines().skip(1) {
@@ -234,14 +291,30 @@ pub fn pull_todays_quest_media(
 }
 
 fn parse_ts_sec(line: &str) -> Option<(String, f64)> {
-    let re = Regex::new(r"^(\d{2}-\d{2}\s+(\d{2}):(\d{2}):(\d{2}))\.(\d{3})").unwrap();
-    let c = re.captures(line)?;
-    let ts = c[1].to_string();
-    let sec = c[2].parse::<f64>().unwrap_or(0.0) * 3600.0
-        + c[3].parse::<f64>().unwrap_or(0.0) * 60.0
-        + c[4].parse::<f64>().unwrap_or(0.0)
-        + c[5].parse::<f64>().unwrap_or(0.0) / 1000.0;
-    Some((ts, sec))
+    // Fast zero-regex parser for threadtime format: "MM-DD HH:MM:SS.mmm ..."
+    let b = line.as_bytes();
+    if b.len() < 18 {
+        return None;
+    }
+    if b[2] != b'-' || b[5] != b' ' || b[8] != b':' || b[11] != b':' || b[14] != b'.' {
+        return None;
+    }
+    let hh = line.get(6..8)?.parse::<f64>().ok()?;
+    let mm = line.get(9..11)?.parse::<f64>().ok()?;
+    let ss = line.get(12..14)?.parse::<f64>().ok()?;
+    let ms = line.get(15..18)?.parse::<f64>().ok()?;
+    let ts = line.get(0..14)?.to_string();
+    Some((ts, hh * 3600.0 + mm * 60.0 + ss + ms / 1000.0))
+}
+
+fn line_pid_and_level(line: &str) -> (&str, &str) {
+    let mut ws = line.split_whitespace();
+    let _d = ws.next();
+    let _t = ws.next();
+    let pid = ws.next().unwrap_or("");
+    let _tid = ws.next();
+    let level = ws.next().unwrap_or("");
+    (pid, level)
 }
 
 fn fmt_hms(sec: f64) -> String {
@@ -259,10 +332,14 @@ fn fmt_hms(sec: f64) -> String {
 }
 
 pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<(LogScanResponse, Vec<String>), String> {
-    ensure_quest_connected(app)?;
-    let raw = run_adb(app, &["logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"])?;
+    let dev_id = ensure_quest_connected(app)?;
+    let raw = run_adb_timeout(
+        app,
+        &["-s", &dev_id, "logcat", "-d", "-b", "main", "-b", "system", "-b", "crash", "-v", "threadtime"],
+        25,
+    )?;
     // Best-effort bump ring buffer to 16M for future runs
-    let _ = run_adb(app, &["logcat", "-G", "16M"]);
+    let _ = run_adb_timeout(app, &["-s", &dev_id, "logcat", "-G", "16M"], 5);
 
     let all_lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
     let skip_prefixes = [
@@ -299,6 +376,7 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
     for (idx, ln) in all_lines.iter().enumerate() {
         let (ts_str, ts_sec) = parse_ts_sec(ln).unwrap_or_else(|| (String::new(), -1.0));
 
+        if ln.contains("Start proc") {
         if let Some(c) = pat_start.captures(ln) {
             let pid_c = c[1].to_string();
             let pkg_c = c[2].to_string();
@@ -320,7 +398,9 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
                 continue;
             }
         }
+        }
 
+        if ln.contains("rootActivityPkg:") {
         if let Some(c) = pat_focus.captures(ln) {
             let pid_c = c[1].to_string();
             let pkg_c = c[2].to_string();
@@ -357,10 +437,10 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
                 continue;
             }
         }
+        }
 
         if let Some(a) = active.as_mut() {
-            let parts: Vec<&str> = ln.split_whitespace().collect();
-            let line_pid = parts.get(2).copied().unwrap_or("");
+            let (line_pid, _) = line_pid_and_level(ln);
             if line_pid == a.pid || ln.contains(&a.pkg) {
                 let is_resume = ln.contains("setVisibility=true")
                     || ln.contains("resumeTopActivity")
@@ -389,14 +469,16 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
                 }
             }
 
-            let killed = pat_kill
-                .captures(ln)
-                .map(|c| c[2].eq(&a.pkg))
-                .unwrap_or(false)
-                || pat_gone
+            let killed = ((ln.contains("Killing") || ln.contains("Got obituary of") || ln.contains("Force stopping"))
+                && pat_kill
                     .captures(ln)
-                    .map(|c| c[1].eq(&a.pkg))
-                    .unwrap_or(false);
+                    .map(|c| c[2].eq(&a.pkg))
+                    .unwrap_or(false))
+                || (ln.contains("onActivitiesGone:")
+                    && pat_gone
+                        .captures(ln)
+                        .map(|c| c[1].eq(&a.pkg))
+                        .unwrap_or(false));
             if killed {
                 a.end_idx = idx;
                 if !ts_str.is_empty() {
@@ -438,10 +520,8 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
             if ln.contains("MessageExecutionMonitor") {
                 continue;
             }
-            let parts: Vec<&str> = ln.split_whitespace().collect();
-            let line_pid = parts.get(2).copied().unwrap_or("");
-            let level = parts.get(4).copied().unwrap_or("");
-            if line_pid == s.pid || ln.to_lowercase().contains(&pkg_low) || sys_tags.iter().any(|t| ln.contains(t)) {
+            let (line_pid, level) = line_pid_and_level(ln);
+            if line_pid == s.pid || ln.contains(&s.pkg) || sys_tags.iter().any(|t| ln.contains(t)) {
                 lines_out.push(ln.clone());
                 if level == "E" || level == "F" || ln.contains("FATAL") || ln.contains("Exception") {
                     err_cnt += 1;

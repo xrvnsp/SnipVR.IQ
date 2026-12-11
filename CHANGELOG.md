@@ -2,6 +2,10 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.2.1] - 2026-12-11
+### Fixed
+- **QA Logcat Scan Hang / Slowness**: Replaced per-line regex compilation in `parse_ts_sec` with a zero-allocation timestamp parser, added fast substring guards before regex matching, eliminated per-line `Vec` allocations, targeted the active Quest device ID (`-s`), and added a 25-second ADB timeout so pulling 16 MB Quest logcats finishes in under a second instead of stalling.
+
 ## [2.2.0] - 2026-12-10
 ### Added
 - **Neo-Brutalist Themed Popups**: Replaced native Windows `message`/`ask` dialogs with custom in-app Neo-Brutalist popups synced to the active theme, with color-coded status headers, selectable text, and keyboard shortcuts.
