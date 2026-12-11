@@ -34,14 +34,32 @@ jobs:
           $BinDir = "src-tauri/binaries"
           New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-          Write-Host "Downloading FFmpeg..."
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Write-Host "Downloading FFmpeg (GitHub mirror with fallback)..."
+          $ffmpegUrls = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $downloaded = $false
+          foreach ($url in $ffmpegUrls) {
+            try {
+              Write-Host "Trying $url ..."
+              Invoke-WebRequest -Uri $url -OutFile "ffmpeg.zip" -MaximumRedirection 10 -UseBasicParsing
+              $downloaded = $true
+              break
+            } catch {
+              Write-Warning "Failed to download from $url : $_"
+            }
+          }
+          if (-not $downloaded) {
+            throw "Failed to download FFmpeg from all mirrors."
+          }
           Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
           $ff = Get-ChildItem "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ff) { throw "ffmpeg.exe not found inside archive" }
           Copy-Item $ff.FullName -Destination "$BinDir/ffmpeg.exe" -Force
 
           Write-Host "Downloading Google ADB Platform-Tools..."
-          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "adb.zip"
+          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "adb.zip" -UseBasicParsing
           Expand-Archive -Path "adb.zip" -DestinationPath "adb_tmp" -Force
           foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
             Copy-Item "adb_tmp/platform-tools/$f" -Destination "$BinDir/$f" -Force
