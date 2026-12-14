@@ -1691,3 +1691,176 @@ html, body {
   color: #111111;
   border: 1.5px solid var(--border-col);
 }
+
+/* ============================================================
+   Onboarding Modal & Header Profile Greeting Pill
+   ============================================================ */
+.profile-pill {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onboarding-modal {
+  z-index: 2200;
+}
+
+.onboarding-card {
+  width: 540px;
+  max-width: 94vw;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 3px solid var(--border-col);
+  box-shadow: 8px 8px 0px var(--shadow-col);
+  animation: neoPopIn 0.12s ease-out;
+}
+
+.ob-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--mint);
+  color: #111111;
+  border-bottom: 3px solid var(--border-col);
+}
+
+.ob-icon {
+  width: 38px;
+  height: 38px;
+  border: 2.5px solid #111111;
+  background: #111111;
+  flex-shrink: 0;
+}
+
+.ob-title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.ob-sub {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.88;
+}
+
+.ob-body {
+  padding: 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ob-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ob-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+}
+
+.ob-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 800;
+  background: var(--input-bg);
+  color: var(--ink);
+  border: 2.5px solid var(--border-col);
+  box-shadow: 3px 3px 0px var(--shadow-col);
+}
+
+.ob-input:focus {
+  outline: 2.5px solid var(--yellow);
+}
+
+.ob-role-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ob-role-card {
+  text-align: left;
+  padding: 12px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  border: 2.5px solid var(--border-col);
+  box-shadow: 4px 4px 0px var(--shadow-col);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+
+.ob-role-card:hover {
+  transform: translate(-1px, -1px);
+}
+
+.ob-role-card.active {
+  background: var(--row-sel);
+  outline: 3px solid var(--yellow);
+  outline-offset: -3px;
+}
+
+.ob-role-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ob-role-name {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.ob-role-check {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border: 2px solid var(--outline-col);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.ob-role-card.active .ob-role-check {
+  background: var(--mint);
+  color: #111111;
+  border-color: var(--border-col);
+  box-shadow: 2px 2px 0px var(--shadow-col);
+}
+
+.ob-role-desc {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ob-role-card.active .ob-role-desc {
+  color: var(--ink);
+}
+
+.ob-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--surface-alt);
+  border-top: 2.5px solid var(--border-col);
+  font-size: 11.5px;
+}

@@ -1,4 +1,4 @@
-const APP_VERSION = "2.2.2";
+const APP_VERSION = "2.3.0";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -221,7 +221,7 @@ async function clearQaLogsMemory() {
     if (dateSel) dateSel.innerHTML = `<option value="ALL">All Dates</option>`;
     updateQaSelectedPill();
     const con = document.getElementById("qa-log-console");
-    if (con) con.textContent = "Hi Sharmila, QA Tools ready.";
+    if (con) con.textContent = getRoleGreetingLine("qa") + ".";
     try {
       await invoke("cmd_qa_clear_cache");
     } catch (_) {}
@@ -707,6 +707,7 @@ document.getElementById("btn-qm-load").addEventListener("click", async () => {
 // QA TAB (Sharmila's QA Tools + App Run Sessions Picker)
 // ------------------------------------------------------------
 function setQaStatus(msg) {
+  _qaStatusIsIdleGreeting = false;
   document.getElementById("qa-status-label").textContent = msg;
 }
 
@@ -1562,7 +1563,166 @@ if (themeSelect) {
 
 
 // ------------------------------------------------------------
-// Lightweight GitHub Release Update Checker (Zero-Key, Non-Blocking)
+// Onboarding, User Profile (QA / DEV) & Live Time-of-Day Greeting
+// ------------------------------------------------------------
+const PROFILE_STORAGE_KEY = "snipvr_user_profile";
+let userProfile = null; // { name: string, role: "qa" | "dev" }
+let _obSelectedRole = "qa";
+let _qaStatusIsIdleGreeting = true;
+
+function getTimeGreeting() {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 12) return "Good morning";
+  if (h >= 12 && h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function getRoleGreetingLine(roleOverride) {
+  const g = getTimeGreeting();
+  const name = userProfile?.name || "there";
+  const role = roleOverride || userProfile?.role || "qa";
+  const suffix = role === "dev" ? "Dev Tools ready" : "QA Tools ready";
+  return `${g}, ${name} — ${suffix}`;
+}
+
+function loadUserProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.name === "string" && parsed.name.trim()) {
+      const role = parsed.role === "dev" ? "dev" : "qa";
+      return { name: parsed.name.trim(), role };
+    }
+  } catch (_) {}
+  return null;
+}
+
+function saveUserProfile(name, role) {
+  userProfile = { name: name.trim(), role: role === "dev" ? "dev" : "qa" };
+  localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile));
+}
+
+function updateProfileGreetingUI(updateConsoleIfEmpty = false) {
+  const pill = document.getElementById("btn-user-profile");
+  if (pill && userProfile) {
+    const roleTag = userProfile.role.toUpperCase();
+    pill.textContent = `${getTimeGreeting()}, ${userProfile.name} · ${roleTag} ✎`;
+    pill.classList.remove("hidden");
+  }
+  const qaLbl = document.getElementById("qa-status-label");
+  if (qaLbl && _qaStatusIsIdleGreeting && userProfile) {
+    qaLbl.textContent = getRoleGreetingLine("qa");
+  }
+  if (updateConsoleIfEmpty && userProfile) {
+    const con = document.getElementById("qa-log-console");
+    if (con && (!state.qaSessions || state.qaSessions.length === 0)) {
+      con.textContent = getRoleGreetingLine("qa") + ".";
+    }
+  }
+}
+
+function setObRoleSelection(role) {
+  _obSelectedRole = role === "dev" ? "dev" : "qa";
+  const qaCard = document.getElementById("ob-role-qa");
+  const devCard = document.getElementById("ob-role-dev");
+  if (qaCard) {
+    const isQa = _obSelectedRole === "qa";
+    qaCard.classList.toggle("active", isQa);
+    const chk = qaCard.querySelector(".ob-role-check");
+    if (chk) chk.textContent = isQa ? "✓ SELECTED" : "SELECT";
+  }
+  if (devCard) {
+    const isDev = _obSelectedRole === "dev";
+    devCard.classList.toggle("active", isDev);
+    const chk = devCard.querySelector(".ob-role-check");
+    if (chk) chk.textContent = isDev ? "✓ SELECTED" : "SELECT";
+  }
+}
+
+function openOnboardingModal(allowCancel = false) {
+  const modal = document.getElementById("onboarding-modal");
+  const inp = document.getElementById("ob-name-input");
+  const cancelBtn = document.getElementById("btn-ob-cancel");
+  const titleEl = document.getElementById("ob-title");
+  if (!modal || !inp) return;
+
+  if (titleEl) {
+    titleEl.textContent = allowCancel ? "SWITCH PROFILE / ROLE" : "WELCOME TO SNIPVR.IQ";
+  }
+  inp.value = userProfile?.name || "";
+  setObRoleSelection(userProfile?.role || "qa");
+  if (cancelBtn) cancelBtn.classList.toggle("hidden", !allowCancel);
+  modal.dataset.allowCancel = allowCancel ? "1" : "0";
+  modal.classList.remove("hidden");
+  setTimeout(() => inp.focus(), 20);
+}
+
+function activateRoleTab(role) {
+  const target = role === "dev" ? "dev" : "qa";
+  const btn = document.querySelector(`.tab-btn[data-tab="${target}"]`);
+  if (btn) btn.click();
+}
+
+function initOnboarding() {
+  document.getElementById("ob-role-qa")?.addEventListener("click", () => setObRoleSelection("qa"));
+  document.getElementById("ob-role-dev")?.addEventListener("click", () => setObRoleSelection("dev"));
+
+  const saveHandler = async () => {
+    const inp = document.getElementById("ob-name-input");
+    const name = (inp?.value || "").trim();
+    if (!name) {
+      await message("Please enter your name to personalize SnipVR.IQ.", {
+        title: "Name Required",
+        kind: "warning",
+      });
+      inp?.focus();
+      return;
+    }
+    const prevRole = userProfile?.role;
+    saveUserProfile(name, _obSelectedRole);
+    document.getElementById("onboarding-modal")?.classList.add("hidden");
+    _qaStatusIsIdleGreeting = true;
+    updateProfileGreetingUI(true);
+    if (!prevRole || prevRole !== userProfile.role) {
+      activateRoleTab(userProfile.role);
+    }
+  };
+
+  document.getElementById("btn-ob-save")?.addEventListener("click", saveHandler);
+  document.getElementById("ob-name-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveHandler();
+    }
+  });
+  document.getElementById("btn-ob-cancel")?.addEventListener("click", () => {
+    document.getElementById("onboarding-modal")?.classList.add("hidden");
+  });
+  document.getElementById("ob-backdrop")?.addEventListener("click", () => {
+    const modal = document.getElementById("onboarding-modal");
+    if (modal?.dataset.allowCancel === "1") {
+      modal.classList.add("hidden");
+    }
+  });
+  document.getElementById("btn-user-profile")?.addEventListener("click", () => {
+    openOnboardingModal(true);
+  });
+
+  userProfile = loadUserProfile();
+  if (userProfile) {
+    updateProfileGreetingUI(true);
+    activateRoleTab(userProfile.role);
+  } else {
+    openOnboardingModal(false);
+  }
+
+  // Keep Morning / Afternoon / Evening greeting live while app stays open
+  setInterval(() => updateProfileGreetingUI(false), 60000);
+}
+
+// ------------------------------------------------------------
+// Reliable GitHub Release Update Checker (Rust-backed + Auto-Prompt)
 // ------------------------------------------------------------
 function compareSemver(a, b) {
   const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
@@ -1573,11 +1733,59 @@ function compareSemver(a, b) {
   return 0;
 }
 
-async function checkForAppUpdates() {
+async function fetchLatestReleaseJson() {
   try {
-    const resp = await fetch(GITHUB_RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
-    if (!resp.ok) return;
-    const data = await resp.json();
+    const raw = await invoke("cmd_check_update");
+    if (raw && raw.trim().startsWith("{")) {
+      return JSON.parse(raw);
+    }
+  } catch (_) {}
+  const resp = await fetch(GITHUB_RELEASES_API, {
+    headers: { Accept: "application/vnd.github+json" },
+    cache: "no-store",
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return await resp.json();
+}
+
+async function runUpdateInstallerFlow(latestTag, installer, htmlUrl) {
+  if (!installer || !installer.browser_download_url) {
+    await invoke("open_url", { url: htmlUrl });
+    return;
+  }
+  const ok = await ask(
+    `A new version of SnipVR.IQ (${latestTag}) is ready!\nCurrent version: v${APP_VERSION}\n\nClick "Update Now" to download ${installer.name}, close SnipVR.IQ automatically, and run the installer.`,
+    {
+      title: `Update Available (${latestTag})`,
+      okLabel: "Update Now",
+      cancelLabel: "Later",
+    }
+  );
+  if (!ok) {
+    localStorage.setItem("snipvr_dismissed_update", latestTag);
+    return;
+  }
+  showProgress(`Downloading ${installer.name} from GitHub Releases...`, 100, true);
+  try {
+    await invoke("cmd_download_and_install_update", {
+      downloadUrl: installer.browser_download_url,
+      fileName: installer.name,
+    });
+  } catch (err) {
+    hideProgress();
+    await message(`Auto-update failed:\n${err}\n\nOpening GitHub Release page instead.`, {
+      title: "Update Error",
+      kind: "warning",
+    });
+    await invoke("open_url", { url: htmlUrl });
+  }
+}
+
+async function checkForAppUpdates(manual = false) {
+  const checkBtn = document.getElementById("btn-check-updates");
+  if (manual && checkBtn) checkBtn.disabled = true;
+  try {
+    const data = await fetchLatestReleaseJson();
     const latestTag = data.tag_name || "";
     const htmlUrl = data.html_url || "https://github.com/xrvnsp/SnipVR.IQ/releases/latest";
     const assets = Array.isArray(data.assets) ? data.assets : [];
@@ -1588,34 +1796,37 @@ async function checkForAppUpdates() {
       if (pill) {
         pill.textContent = `⬆ Update ${latestTag}`;
         pill.classList.remove("hidden");
-        pill.onclick = async () => {
-          if (!installer || !installer.browser_download_url) {
-            await invoke("open_url", { url: htmlUrl });
-            return;
-          }
-          const ok = await ask(
-            `Download and install SnipVR.IQ ${latestTag} now?\n\nSnipVR.IQ will download ${installer.name}, close automatically, and launch the installer.`,
-            { title: `Update Available (${latestTag})` }
-          );
-          if (!ok) return;
-          showProgress(`Downloading ${installer.name} from GitHub Releases...`, 100, true);
-          try {
-            await invoke("cmd_download_and_install_update", {
-              downloadUrl: installer.browser_download_url,
-              fileName: installer.name,
-            });
-          } catch (err) {
-            hideProgress();
-            await message(`Auto-update failed:\n${err}\n\nOpening GitHub Release page instead.`, {
-              title: "Update Error",
-              kind: "warning",
-            });
-            await invoke("open_url", { url: htmlUrl });
-          }
-        };
+        pill.onclick = () => runUpdateInstallerFlow(latestTag, installer, htmlUrl);
       }
+      const dismissed = localStorage.getItem("snipvr_dismissed_update");
+      if (manual || dismissed !== latestTag) {
+        await runUpdateInstallerFlow(latestTag, installer, htmlUrl);
+      }
+    } else if (manual) {
+      await message(`You're already on the latest version of SnipVR.IQ (v${APP_VERSION}).`, {
+        title: "Up to Date",
+        kind: "success",
+      });
     }
-  } catch (_) {}
+  } catch (err) {
+    if (manual) {
+      await message(`Could not check for updates right now:\n${err}`, {
+        title: "Update Check Failed",
+        kind: "warning",
+      });
+    }
+  } finally {
+    if (manual && checkBtn) checkBtn.disabled = false;
+  }
 }
 
-init();
+document.getElementById("btn-check-updates")?.addEventListener("click", () => {
+  checkForAppUpdates(true);
+});
+
+const verBadge = document.getElementById("app-version-badge");
+if (verBadge) verBadge.textContent = `RUST · v${APP_VERSION}`;
+
+initOnboarding();
+setTimeout(() => checkForAppUpdates(false), 2000);
+setInterval(() => checkForAppUpdates(false), 30 * 60 * 1000);

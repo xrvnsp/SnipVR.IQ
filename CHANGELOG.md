@@ -2,6 +2,12 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.3.0] - 2026-12-14
+### Added
+- **QA / DEV Onboarding & Profile Switcher**: First-run Neo-Brutalist onboarding modal lets users enter their name and pick their role (**QA** or **DEV**), automatically landing them in their role's tab and saving preferences locally (click the top-bar profile pill anytime to rename or switch roles).
+- **Live Time-of-Day Greeting**: Displays a dynamic **Good morning / Good afternoon / Good evening, `<Name>`** greeting in the header profile pill and workspace status bar, updating automatically throughout the day.
+- **Rust-Backed Auto-Update Prompt & Version Badge**: Added `cmd_check_update` (native TLS 1.2 + `User-Agent` header), visible `RUST · v2.3.0` header badge, manual `↻` Check Updates button, periodic 30-minute checks, and an automatic Neo-Brutalist **"Update Available"** popup with 1-click **Update Now** / **Later**.
+
 ## [2.2.2] - 2026-12-14
 ### Added & Improved
 - **Coupled App Log Sessions (Start → End)**: Merged fragmented spans for the same app package on the same date into one continuous start-to-end log session (tracking multiple PIDs if restarted).

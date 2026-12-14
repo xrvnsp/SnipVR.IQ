@@ -48,6 +48,36 @@ fn get_default_export_dir() -> String {
 
 
 #[tauri::command]
+async fn cmd_check_update() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("powershell");
+            analyzer::hide_console(&mut cmd);
+            let script = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $r = Invoke-WebRequest -Uri 'https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest' -Headers @{ 'User-Agent' = 'SnipVR.IQ'; 'Accept' = 'application/vnd.github+json' } -UseBasicParsing -TimeoutSec 15; Write-Output $r.Content";
+            let out = cmd
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("Update check failed: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("GitHub API error: {}", err.trim()));
+            }
+            return Ok(String::from_utf8_lossy(&out.stdout).to_string());
+        }
+        #[cfg(not(windows))]
+        {
+            Err("Update check only supported on Windows.".into())
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn cmd_download_and_install_update(
     app: AppHandle,
     download_url: String,
@@ -891,6 +921,7 @@ fn main() {
             get_default_export_dir,
             open_folder,
             open_url,
+            cmd_check_update,
             cmd_download_and_install_update,
             expand_video_paths,
             cmd_analyze_video,

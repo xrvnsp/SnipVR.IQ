@@ -13,7 +13,7 @@
       <div class="brand-left">
         <img src="app_icon.png" alt="SnipVR.IQ" class="brand-icon" />
         <div>
-          <div class="brand-title">SnipVR.IQ <span class="badge-rust">RUST</span></div>
+          <div class="brand-title">SnipVR.IQ <span id="app-version-badge" class="badge-rust">RUST · v2.3.0</span></div>
           <div class="brand-tagline">
             Built for developers <span class="heart">♥</span> who magically become "video editors" every Friday at 5 PM because the client asked for a quick demo.
           </div>
@@ -21,7 +21,9 @@
       </div>
       <div class="brand-right">
         <div class="theme-row">
+          <button id="btn-user-profile" class="btn btn-xs btn-yellow profile-pill hidden" title="Click to change your Name or Role (QA / DEV)"></button>
           <button id="btn-update-pill" class="btn btn-xs btn-mint hidden" title="New SnipVR.IQ release available on GitHub">⬆ Update</button>
+          <button id="btn-check-updates" class="btn btn-xs btn-white" title="Check GitHub for SnipVR.IQ updates">↻</button>
           <select id="theme-select" class="theme-select" title="Switch Theme">
             <option value="synth-dark">Dark: Synthwave Brutal</option>
             <option value="catppuccin-mocha">Dark: 1. Catppuccin Mocha</option>
@@ -378,6 +380,56 @@
     </div>
   </div>
 
+
+
+  <!-- First-Run Onboarding / Profile Switcher Modal -->
+  <div id="onboarding-modal" class="modal onboarding-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+    <div id="ob-backdrop" class="modal-backdrop"></div>
+    <div class="modal-card onboarding-card">
+      <div class="ob-head">
+        <img src="app_icon.png" alt="SnipVR.IQ" class="ob-icon" />
+        <div>
+          <div id="ob-title" class="ob-title">WELCOME TO SNIPVR.IQ</div>
+          <div class="ob-sub">Personalize your workspace — takes 5 seconds</div>
+        </div>
+      </div>
+
+      <div class="ob-body">
+        <label class="ob-field">
+          <span class="ob-label">YOUR NAME</span>
+          <input id="ob-name-input" type="text" class="ob-input" placeholder="e.g. Sharmila, SP..." maxlength="32" autocomplete="off" />
+        </label>
+
+        <div class="ob-field">
+          <span class="ob-label">CHOOSE YOUR ROLE</span>
+          <div class="ob-role-grid">
+            <button type="button" id="ob-role-qa" class="ob-role-card active" data-role="qa">
+              <div class="ob-role-top">
+                <span class="ob-role-name">QA</span>
+                <span class="ob-role-check">✓ SELECTED</span>
+              </div>
+              <div class="ob-role-desc">Opens in <strong>QA</strong> tab · Screenshots, &lt;49 MB Videos, Coupled Logs, Trim Logs &amp; Bug Repro Steps</div>
+            </button>
+            <button type="button" id="ob-role-dev" class="ob-role-card" data-role="dev">
+              <div class="ob-role-top">
+                <span class="ob-role-name">DEV</span>
+                <span class="ob-role-check">SELECT</span>
+              </div>
+              <div class="ob-role-desc">Opens in <strong>DEV</strong> tab · Wireless ADB, APK Drag &amp; Drop Sideloading &amp; Quest App Manager</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ob-actions">
+        <span class="muted">You can switch roles or rename anytime from the top bar.</span>
+        <div class="btn-group">
+          <button type="button" id="btn-ob-cancel" class="btn btn-white hidden">Cancel</button>
+          <button type="button" id="btn-ob-save" class="btn btn-mint">Continue to SnipVR.IQ</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Neo-Brutalist Themed Popup Dialog (Replaces Native Windows MessageBox) -->
   <div id="neo-dialog-modal" class="modal neo-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="neo-dialog-title">
