@@ -1583,3 +1583,111 @@ html, body {
 .neo-dialog-actions .btn {
   min-width: 82px;
 }
+
+/* ============================================================
+   QA Date Filter & Neo-Brutalist Log Selection UI
+   ============================================================ */
+.qa-date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.qa-date-lbl {
+  color: var(--muted);
+  letter-spacing: 0.4px;
+}
+
+.qa-date-select {
+  background: var(--input-bg);
+  color: var(--ink);
+  border: 2px solid var(--border-col);
+  box-shadow: 2px 2px 0px var(--shadow-col);
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.qa-date-select:focus {
+  outline: 2px solid var(--yellow);
+}
+
+.qa-selected-pill {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 4px 10px;
+  background: var(--mint);
+  color: #111111;
+  border: 2px solid var(--border-col);
+  box-shadow: 2px 2px 0px var(--shadow-col);
+  white-space: nowrap;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qa-selected-pill.empty {
+  background: var(--surface-alt);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.qa-sessions-table th:first-child,
+.qa-sessions-table td:first-child {
+  text-align: center;
+  padding-left: 8px;
+}
+
+.qa-sessions-table th:nth-child(2),
+.qa-sessions-table td:nth-child(2) {
+  text-align: left;
+  padding-left: 10px;
+}
+
+.qa-sessions-table tbody tr.skillveri-row td:nth-child(2) {
+  color: var(--skillveri-ink);
+  font-weight: 900;
+}
+
+.qa-sel-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  padding: 2px 7px;
+  border: 2px solid var(--outline-col);
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+.qa-sessions-table tbody tr.selected {
+  background: var(--row-sel) !important;
+  outline: 2.5px solid var(--yellow);
+  outline-offset: -2.5px;
+  box-shadow: inset 6px 0 0 var(--mint);
+}
+
+.qa-sessions-table tbody tr.selected td {
+  font-weight: 900;
+}
+
+.qa-sessions-table tbody tr.selected .qa-sel-badge {
+  background: var(--mint);
+  color: #111111;
+  border-color: var(--border-col);
+  box-shadow: 2px 2px 0px var(--shadow-col);
+}
+
+.qa-err-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  font-weight: 900;
+  font-size: 11px;
+  background: var(--coral);
+  color: #111111;
+  border: 1.5px solid var(--border-col);
+}

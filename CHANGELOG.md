@@ -2,6 +2,12 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.2.2] - 2026-12-14
+### Added & Improved
+- **Coupled App Log Sessions (Start → End)**: Merged fragmented spans for the same app package on the same date into one continuous start-to-end log session (tracking multiple PIDs if restarted).
+- **QA Date Filter**: Added a `DATE:` dropdown in the QA tab to filter app log sessions by date (e.g. `All Dates`, `Dec 14 (12-14) · Today`).
+- **Clear Neo-Brutalist Selection UI**: Added a `✓ ACTIVE` / `SELECT` column, strong yellow outline + mint left accent bar that stands out even on red error rows, and a live `✓ SELECTED: <package>` pill in the QA bar.
+
 ## [2.2.1] - 2026-12-11
 ### Fixed
 - **QA Logcat Scan Hang / Slowness**: Replaced per-line regex compilation in `parse_ts_sec` with a zero-allocation timestamp parser, added fast substring guards before regex matching, eliminated per-line `Vec` allocations, targeted the active Quest device ID (`-s`), and added a 25-second ADB timeout so pulling 16 MB Quest logcats finishes in under a second instead of stalling.

@@ -1,4 +1,4 @@
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.2.2";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -144,6 +144,7 @@ const state = {
   questStatus: null,
   qaSessions: [],
   selectedSessionIdx: null,
+  qaDateFilter: "ALL",
   devApps: [],
 };
 
@@ -213,8 +214,12 @@ async function clearQaLogsMemory() {
     state.selectedSessionIdx = null;
     const tbody = document.getElementById("qa-sessions-tbody");
     if (tbody) {
-      tbody.innerHTML = `<tr class="empty-row"><td colspan="7">Click <strong>Pull Last App Run Logs</strong> to list per-app sessions by time duration.</td></tr>`;
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="8">Click <strong>Pull Last App Run Logs</strong> to list coupled per-app sessions from start to end.</td></tr>`;
     }
+    state.qaDateFilter = "ALL";
+    const dateSel = document.getElementById("qa-date-filter");
+    if (dateSel) dateSel.innerHTML = `<option value="ALL">All Dates</option>`;
+    updateQaSelectedPill();
     const con = document.getElementById("qa-log-console");
     if (con) con.textContent = "Hi Sharmila, QA Tools ready.";
     try {
@@ -818,6 +823,63 @@ document.getElementById("btn-qa-vids").addEventListener("click", async () => {
   }
 });
 
+function extractSessionDateKey(s) {
+  const raw = String(s?.start_ts || s?.end_ts || "");
+  const m = raw.match(/^(\d{2}-\d{2})/);
+  return m ? m[1] : "Unknown";
+}
+
+function formatDateKeyLabel(mmdd, count) {
+  if (mmdd === "Unknown") return `Unknown (${count})`;
+  const [mm, dd] = mmdd.split("-").map(Number);
+  const mName = MONTHS[(mm || 1) - 1] || mmdd;
+  const now = new Date();
+  const todayKey = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const tag = mmdd === todayKey ? " · Today" : "";
+  return `${mName} ${String(dd).padStart(2, "0")} (${mmdd})${tag} [${count}]`;
+}
+
+function populateQaDateFilter() {
+  const sel = document.getElementById("qa-date-filter");
+  if (!sel) return;
+  const counts = new Map();
+  state.qaSessions.forEach((s) => {
+    const dk = extractSessionDateKey(s);
+    counts.set(dk, (counts.get(dk) || 0) + 1);
+  });
+  const sortedDates = Array.from(counts.keys()).sort((a, b) => b.localeCompare(a));
+  const prev = state.qaDateFilter;
+  sel.innerHTML = `<option value="ALL">All Dates [${state.qaSessions.length}]</option>`;
+  sortedDates.forEach((dk) => {
+    const opt = document.createElement("option");
+    opt.value = dk;
+    opt.textContent = formatDateKeyLabel(dk, counts.get(dk));
+    sel.appendChild(opt);
+  });
+  if (prev !== "ALL" && counts.has(prev)) {
+    sel.value = prev;
+  } else {
+    state.qaDateFilter = "ALL";
+    sel.value = "ALL";
+  }
+}
+
+function updateQaSelectedPill() {
+  const pill = document.getElementById("qa-selected-pill");
+  if (!pill) return;
+  const s = state.selectedSessionIdx !== null ? state.qaSessions[state.selectedSessionIdx] : null;
+  if (!s) {
+    pill.textContent = "No app log selected";
+    pill.classList.add("empty");
+    pill.title = "";
+  } else {
+    const label = `✓ SELECTED: ${s.package} (${s.start_ts} → ${s.end_ts})`;
+    pill.textContent = label;
+    pill.title = label;
+    pill.classList.remove("empty");
+  }
+}
+
 async function scanAppSessions() {
   const includeSys = document.getElementById("chk-show-sys").checked;
   setQaStatus("Scanning Quest logcat for app sessions...");
@@ -825,8 +887,10 @@ async function scanAppSessions() {
     const resp = await invoke("cmd_qa_scan_sessions", { includeSystem: includeSys });
     state.qaSessions = resp.sessions || [];
     state.selectedSessionIdx = null;
+    state.qaDateFilter = "ALL";
+    populateQaDateFilter();
     renderQaSessions();
-    setQaStatus(`Found ${state.qaSessions.length} app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
+    setQaStatus(`Found ${state.qaSessions.length} coupled app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
   } catch (err) {
     setQaStatus("Quest Connection Error");
     await message(String(err), { title: "QA Logs Error", kind: "warning" });
@@ -836,43 +900,72 @@ async function scanAppSessions() {
 function renderQaSessions() {
   const tbody = document.getElementById("qa-sessions-tbody");
   if (!state.qaSessions.length) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="7">No app sessions found. Try checking <strong>Show system apps</strong> or click <strong>Save Full Device Log</strong>.</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="8">No app sessions found. Try checking <strong>Show system apps</strong> or click <strong>Save Full Device Log</strong>.</td></tr>`;
+    updateQaSelectedPill();
     return;
   }
-  tbody.innerHTML = "";
+
+  const visible = [];
   state.qaSessions.forEach((s, idx) => {
+    if (state.qaDateFilter === "ALL" || extractSessionDateKey(s) === state.qaDateFilter) {
+      visible.push({ s, idx });
+    }
+  });
+
+  if (!visible.length) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="8">No app sessions for selected date (${state.qaDateFilter}). Switch Date filter to <strong>All Dates</strong>.</td></tr>`;
+    state.selectedSessionIdx = null;
+    updateQaSelectedPill();
+    return;
+  }
+
+  // If current selection is not in the filtered date, select the first visible row
+  if (state.selectedSessionIdx === null || !visible.some((v) => v.idx === state.selectedSessionIdx)) {
+    state.selectedSessionIdx = visible[0].idx;
+  }
+
+  tbody.innerHTML = "";
+  visible.forEach(({ s, idx }) => {
+    const isSel = idx === state.selectedSessionIdx;
     const tr = document.createElement("tr");
     if (s.error_count > 0) tr.classList.add("warn-row");
     else if (s.is_skillveri) tr.classList.add("skillveri-row");
-    if (idx === state.selectedSessionIdx) tr.classList.add("selected");
+    if (isSel) tr.classList.add("selected");
+    const errCell = s.error_count > 0 ? `<span class="qa-err-pill">${s.error_count}</span>` : "0";
     tr.innerHTML = `
+      <td><span class="qa-sel-badge">${isSel ? "✓ ACTIVE" : "SELECT"}</span></td>
       <td>${s.package}</td>
       <td>${s.start_ts}</td>
       <td>${s.end_ts}</td>
       <td>${s.duration_str}</td>
       <td>${s.pid}</td>
       <td>${s.line_count}</td>
-      <td>${s.error_count}</td>
+      <td>${errCell}</td>
     `;
     tr.addEventListener("click", () => selectQaSession(idx));
     tbody.appendChild(tr);
   });
-  if (state.selectedSessionIdx === null && state.qaSessions.length > 0) {
-    selectQaSession(0);
+
+  updateQaSelectedPill();
+  const selSess = state.qaSessions[state.selectedSessionIdx];
+  if (selSess) {
+    const el = document.getElementById("qa-log-console");
+    el.textContent =
+      `=== ${selSess.package} (PID ${selSess.pid}) | ${selSess.start_ts} -> ${selSess.end_ts} (${selSess.duration_str}) | ${selSess.line_count} lines | ${selSess.error_count} errors ===\n\n` +
+      selSess.lines.slice(-400).join("\n");
+    el.scrollTop = el.scrollHeight;
   }
 }
 
 function selectQaSession(idx) {
   state.selectedSessionIdx = idx;
   renderQaSessions();
-  const s = state.qaSessions[idx];
-  if (!s) return;
-  const el = document.getElementById("qa-log-console");
-  el.textContent =
-    `=== ${s.package} (PID ${s.pid}) | ${s.start_ts} -> ${s.end_ts} (${s.duration_str}) | ${s.line_count} lines | ${s.error_count} errors ===\n\n` +
-    s.lines.slice(-400).join("\n");
-  el.scrollTop = el.scrollHeight;
 }
+
+document.getElementById("qa-date-filter")?.addEventListener("change", (e) => {
+  state.qaDateFilter = e.target.value || "ALL";
+  renderQaSessions();
+});
 
 document.getElementById("btn-qa-logs").addEventListener("click", scanAppSessions);
 document.getElementById("chk-show-sys").addEventListener("change", () => {

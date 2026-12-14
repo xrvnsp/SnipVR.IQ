@@ -177,20 +177,27 @@
           <label class="chk-label">
             <input type="checkbox" id="chk-qa-auto-compress" /> Auto-compress pulled videos (&lt;49 MB)
           </label>
+          <label class="qa-date-wrap">
+            <span class="qa-date-lbl">DATE:</span>
+            <select id="qa-date-filter" class="qa-date-select" title="Filter QA app logs by date">
+              <option value="ALL">All Dates</option>
+            </select>
+          </label>
           <button id="btn-qa-save-sess" class="btn btn-xs btn-yellow">Save Selected Session Log</button>
           <button id="btn-qa-trim-logs" class="btn btn-xs btn-cyan">Trim App Logs</button>
           <button id="btn-qa-repro" class="btn btn-xs btn-lilac">Bug Repro Steps</button>
           <button id="btn-qa-save-full" class="btn btn-xs btn-white">Save Full Device Log</button>
         </div>
-        <span class="label-muted">Select an app &amp; time window below</span>
+        <span id="qa-selected-pill" class="qa-selected-pill empty">No app log selected</span>
       </div>
 
       <div class="qa-sessions-wrap">
         <div class="table-wrap qa-table-scroll">
-          <table class="data-table">
+          <table class="data-table qa-sessions-table">
             <thead>
               <tr>
-                <th>App Package</th>
+                <th style="width:96px;text-align:center;">Selected</th>
+                <th>App Package (Coupled Start &#8594; End)</th>
                 <th>Start Time</th>
                 <th>End Time</th>
                 <th>Duration</th>
@@ -201,7 +208,7 @@
             </thead>
             <tbody id="qa-sessions-tbody">
               <tr class="empty-row">
-                <td colspan="7">Click <strong>Pull Last App Run Logs</strong> to list per-app sessions by time duration.</td>
+                <td colspan="8">Click <strong>Pull Last App Run Logs</strong> to list coupled per-app sessions from start to end.</td>
               </tr>
             </tbody>
           </table>

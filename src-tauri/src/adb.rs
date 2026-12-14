@@ -508,8 +508,71 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
         "ANR in ",
     ];
 
+    // Couple all spans for the same app package (per date MM-DD) into ONE continuous session from first start to final end
+    struct CoupledSpan {
+        pkg: String,
+        pids: Vec<String>,
+        start_idx: usize,
+        end_idx: usize,
+        start_ts: String,
+        end_ts: String,
+        start_sec: f64,
+        end_sec: f64,
+    }
+
+    let mut coupled_map: HashMap<(String, String), usize> = HashMap::new();
+    let mut coupled: Vec<CoupledSpan> = Vec::new();
+
+    for s in spans {
+        let date_key = if s.start_ts.len() >= 5 {
+            s.start_ts[..5].to_string()
+        } else if s.end_ts.len() >= 5 {
+            s.end_ts[..5].to_string()
+        } else {
+            "Unknown".to_string()
+        };
+        let key = (s.pkg.clone(), date_key);
+        if let Some(&ci) = coupled_map.get(&key) {
+            let c = &mut coupled[ci];
+            if !s.pid.is_empty() && !c.pids.iter().any(|p| p == &s.pid) {
+                c.pids.push(s.pid);
+            }
+            if s.start_idx < c.start_idx {
+                c.start_idx = s.start_idx;
+                if !s.start_ts.is_empty() {
+                    c.start_ts = s.start_ts;
+                    c.start_sec = s.start_sec;
+                }
+            }
+            if s.end_idx >= c.end_idx {
+                c.end_idx = s.end_idx;
+                if !s.end_ts.is_empty() {
+                    c.end_ts = s.end_ts;
+                    c.end_sec = s.end_sec;
+                }
+            }
+        } else {
+            let ci = coupled.len();
+            let pids = if s.pid.is_empty() { Vec::new() } else { vec![s.pid] };
+            coupled.push(CoupledSpan {
+                pkg: s.pkg,
+                pids,
+                start_idx: s.start_idx,
+                end_idx: s.end_idx,
+                start_ts: s.start_ts,
+                end_ts: s.end_ts,
+                start_sec: s.start_sec,
+                end_sec: s.end_sec,
+            });
+            coupled_map.insert(key, ci);
+        }
+    }
+
+    // Sort newest-ended coupled app sessions first
+    coupled.sort_by(|a, b| b.end_idx.cmp(&a.end_idx));
+
     let mut sessions: Vec<AppLogSession> = Vec::new();
-    for s in spans.into_iter().rev() {
+    for s in coupled {
         let lo = s.start_idx.saturating_sub(1);
         let hi = (s.end_idx + 1).min(all_lines.len().saturating_sub(1));
         let pkg_low = s.pkg.to_lowercase();
@@ -521,7 +584,8 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
                 continue;
             }
             let (line_pid, level) = line_pid_and_level(ln);
-            if line_pid == s.pid || ln.contains(&s.pkg) || sys_tags.iter().any(|t| ln.contains(t)) {
+            let pid_match = !line_pid.is_empty() && s.pids.iter().any(|p| p == line_pid);
+            if pid_match || ln.contains(&s.pkg) || sys_tags.iter().any(|t| ln.contains(t)) {
                 lines_out.push(ln.clone());
                 if level == "E" || level == "F" || ln.contains("FATAL") || ln.contains("Exception") {
                     err_cnt += 1;
@@ -536,9 +600,16 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
         if dur < 0.0 {
             dur += 86400.0;
         }
+        let pid_label = if s.pids.is_empty() {
+            "—".to_string()
+        } else if s.pids.len() == 1 {
+            s.pids[0].clone()
+        } else {
+            format!("{} (+{})", s.pids[0], s.pids.len() - 1)
+        };
         sessions.push(AppLogSession {
             package: s.pkg,
-            pid: s.pid,
+            pid: pid_label,
             start_ts: if s.start_ts.is_empty() { "Unknown".into() } else { s.start_ts },
             end_ts: if s.end_ts.is_empty() { "Unknown".into() } else { s.end_ts },
             duration_str: fmt_hms(dur),
