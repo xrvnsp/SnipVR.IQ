@@ -2,6 +2,10 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.3.1] - 2026-12-17
+### Added
+- **Session-wise vs. Coupled QA Logs Toggle**: Defaulted QA app logs back to **Session-wise** (separating distinct runs like 1–2 PM and 4–5 PM into their own rows) and added a **`Couple same-app runs`** toggle in the QA bar (saved automatically) so QA can switch between Session-wise and Coupled (Start → End) anytime.
+
 ## [2.3.0] - 2026-12-14
 ### Added
 - **QA / DEV Onboarding & Profile Switcher**: First-run Neo-Brutalist onboarding modal lets users enter their name and pick their role (**QA** or **DEV**), automatically landing them in their role's tab and saving preferences locally (click the top-bar profile pill anytime to rename or switch roles).

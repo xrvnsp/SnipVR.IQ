@@ -374,9 +374,11 @@ async fn cmd_qa_scan_sessions(
     app: AppHandle,
     state: State<'_, AppState>,
     include_system: bool,
+    couple_sessions: Option<bool>,
 ) -> Result<LogScanResponse, String> {
+    let couple = couple_sessions.unwrap_or(false);
     let (resp, raw) = tauri::async_runtime::spawn_blocking(move || {
-        adb::scan_quest_app_sessions(&app, include_system)
+        adb::scan_quest_app_sessions(&app, include_system, couple)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))??;

@@ -13,7 +13,7 @@
       <div class="brand-left">
         <img src="app_icon.png" alt="SnipVR.IQ" class="brand-icon" />
         <div>
-          <div class="brand-title">SnipVR.IQ <span id="app-version-badge" class="badge-rust">RUST · v2.3.0</span></div>
+          <div class="brand-title">SnipVR.IQ <span id="app-version-badge" class="badge-rust">RUST · v2.3.1</span></div>
           <div class="brand-tagline">
             Built for developers <span class="heart">♥</span> who magically become "video editors" every Friday at 5 PM because the client asked for a quick demo.
           </div>
@@ -176,6 +176,9 @@
           <label class="chk-label">
             <input type="checkbox" id="chk-show-sys" /> Show system apps
           </label>
+          <label class="chk-label" title="Off = separate row per run (e.g. 1-2 PM &amp; 4-5 PM). On = couple same-app runs on the same date into one.">
+            <input type="checkbox" id="chk-qa-couple" /> Couple same-app runs
+          </label>
           <label class="chk-label">
             <input type="checkbox" id="chk-qa-auto-compress" /> Auto-compress pulled videos (&lt;49 MB)
           </label>
@@ -199,7 +202,7 @@
             <thead>
               <tr>
                 <th style="width:96px;text-align:center;">Selected</th>
-                <th>App Package (Coupled Start &#8594; End)</th>
+                <th id="qa-pkg-col-header">App Package (Session-wise)</th>
                 <th>Start Time</th>
                 <th>End Time</th>
                 <th>Duration</th>

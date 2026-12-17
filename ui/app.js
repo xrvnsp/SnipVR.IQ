@@ -1,4 +1,4 @@
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.3.1";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -881,17 +881,31 @@ function updateQaSelectedPill() {
   }
 }
 
+function updateQaModeHeader() {
+  const couple = Boolean(document.getElementById("chk-qa-couple")?.checked);
+  const th = document.getElementById("qa-pkg-col-header");
+  if (th) {
+    th.textContent = couple ? "App Package (Coupled Start → End)" : "App Package (Session-wise)";
+  }
+}
+
 async function scanAppSessions() {
   const includeSys = document.getElementById("chk-show-sys").checked;
+  const couple = Boolean(document.getElementById("chk-qa-couple")?.checked);
+  updateQaModeHeader();
   setQaStatus("Scanning Quest logcat for app sessions...");
   try {
-    const resp = await invoke("cmd_qa_scan_sessions", { includeSystem: includeSys });
+    const resp = await invoke("cmd_qa_scan_sessions", {
+      includeSystem: includeSys,
+      coupleSessions: couple,
+    });
     state.qaSessions = resp.sessions || [];
     state.selectedSessionIdx = null;
     state.qaDateFilter = "ALL";
     populateQaDateFilter();
     renderQaSessions();
-    setQaStatus(`Found ${state.qaSessions.length} coupled app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
+    const modeLbl = couple ? "coupled" : "session-wise";
+    setQaStatus(`Found ${state.qaSessions.length} ${modeLbl} app session(s) from ${resp.total_buffer_lines.toLocaleString()} buffer lines`);
   } catch (err) {
     setQaStatus("Quest Connection Error");
     await message(String(err), { title: "QA Logs Error", kind: "warning" });
@@ -972,6 +986,19 @@ document.getElementById("btn-qa-logs").addEventListener("click", scanAppSessions
 document.getElementById("chk-show-sys").addEventListener("change", () => {
   if (state.qaSessions.length > 0) scanAppSessions();
 });
+
+const chkCouple = document.getElementById("chk-qa-couple");
+if (chkCouple) {
+  chkCouple.checked = localStorage.getItem("snipvr_qa_couple_sessions") === "1";
+  updateQaModeHeader();
+  chkCouple.addEventListener("change", () => {
+    localStorage.setItem("snipvr_qa_couple_sessions", chkCouple.checked ? "1" : "0");
+    updateQaModeHeader();
+    if (state.qaSessions.length > 0 || state.questStatus?.connected) {
+      scanAppSessions();
+    }
+  });
+}
 
 
 // ------------------------------------------------------------

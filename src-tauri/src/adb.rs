@@ -331,7 +331,7 @@ fn fmt_hms(sec: f64) -> String {
     }
 }
 
-pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<(LogScanResponse, Vec<String>), String> {
+pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool, couple_sessions: bool) -> Result<(LogScanResponse, Vec<String>), String> {
     let dev_id = ensure_quest_connected(app)?;
     let raw = run_adb_timeout(
         app,
@@ -520,39 +520,57 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
         end_sec: f64,
     }
 
-    let mut coupled_map: HashMap<(String, String), usize> = HashMap::new();
     let mut coupled: Vec<CoupledSpan> = Vec::new();
 
-    for s in spans {
-        let date_key = if s.start_ts.len() >= 5 {
-            s.start_ts[..5].to_string()
-        } else if s.end_ts.len() >= 5 {
-            s.end_ts[..5].to_string()
-        } else {
-            "Unknown".to_string()
-        };
-        let key = (s.pkg.clone(), date_key);
-        if let Some(&ci) = coupled_map.get(&key) {
-            let c = &mut coupled[ci];
-            if !s.pid.is_empty() && !c.pids.iter().any(|p| p == &s.pid) {
-                c.pids.push(s.pid);
-            }
-            if s.start_idx < c.start_idx {
-                c.start_idx = s.start_idx;
-                if !s.start_ts.is_empty() {
-                    c.start_ts = s.start_ts;
-                    c.start_sec = s.start_sec;
+    if couple_sessions {
+        let mut coupled_map: HashMap<(String, String), usize> = HashMap::new();
+        for s in spans {
+            let date_key = if s.start_ts.len() >= 5 {
+                s.start_ts[..5].to_string()
+            } else if s.end_ts.len() >= 5 {
+                s.end_ts[..5].to_string()
+            } else {
+                "Unknown".to_string()
+            };
+            let key = (s.pkg.clone(), date_key);
+            if let Some(&ci) = coupled_map.get(&key) {
+                let c = &mut coupled[ci];
+                if !s.pid.is_empty() && !c.pids.iter().any(|p| p == &s.pid) {
+                    c.pids.push(s.pid);
                 }
-            }
-            if s.end_idx >= c.end_idx {
-                c.end_idx = s.end_idx;
-                if !s.end_ts.is_empty() {
-                    c.end_ts = s.end_ts;
-                    c.end_sec = s.end_sec;
+                if s.start_idx < c.start_idx {
+                    c.start_idx = s.start_idx;
+                    if !s.start_ts.is_empty() {
+                        c.start_ts = s.start_ts;
+                        c.start_sec = s.start_sec;
+                    }
                 }
+                if s.end_idx >= c.end_idx {
+                    c.end_idx = s.end_idx;
+                    if !s.end_ts.is_empty() {
+                        c.end_ts = s.end_ts;
+                        c.end_sec = s.end_sec;
+                    }
+                }
+            } else {
+                let ci = coupled.len();
+                let pids = if s.pid.is_empty() { Vec::new() } else { vec![s.pid] };
+                coupled.push(CoupledSpan {
+                    pkg: s.pkg,
+                    pids,
+                    start_idx: s.start_idx,
+                    end_idx: s.end_idx,
+                    start_ts: s.start_ts,
+                    end_ts: s.end_ts,
+                    start_sec: s.start_sec,
+                    end_sec: s.end_sec,
+                });
+                coupled_map.insert(key, ci);
             }
-        } else {
-            let ci = coupled.len();
+        }
+    } else {
+        // Session-wise mode: keep each separate run (e.g. 1-2 PM and 4-5 PM) as its own row
+        for s in spans {
             let pids = if s.pid.is_empty() { Vec::new() } else { vec![s.pid] };
             coupled.push(CoupledSpan {
                 pkg: s.pkg,
@@ -564,7 +582,6 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool) -> Result<
                 start_sec: s.start_sec,
                 end_sec: s.end_sec,
             });
-            coupled_map.insert(key, ci);
         }
     }
 
