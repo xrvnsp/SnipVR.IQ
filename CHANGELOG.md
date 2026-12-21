@@ -2,6 +2,12 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.3.2] - 2026-12-21
+### Fixed
+- **QA Folder Navigation & Date Mismatch**: Replaced JS UTC date path building with a dedicated Rust `cmd_open_qa_folder` command that uses local time, normalizes Windows backslashes for `explorer.exe`, and falls back to the default `Videos\SnipVR.IQ` directory if `export_dir` is empty.
+- **Session Logs Saving Directly to QA Folder**: `Save Selected Session Log` now writes directly into `QA\YYYY-MM-DD\Logs` (instead of a Windows Save dialog that could fall back to `Documents` when the subfolder didn't exist yet) and sanitizes multi-PID filenames.
+- **Live Debug Log (Start/Stop) Reliability**: Targeted the active Quest device (`adb -s <device>`), flushed every 20 lines, added a clean flush wait on Stop, and guarded against empty `export_dir` so live recordings always save into `QA\YYYY-MM-DD\Logs`.
+
 ## [2.3.1] - 2026-12-17
 ### Added
 - **Session-wise vs. Coupled QA Logs Toggle**: Defaulted QA app logs back to **Session-wise** (separating distinct runs like 1–2 PM and 4–5 PM into their own rows) and added a **`Couple same-app runs`** toggle in the QA bar (saved automatically) so QA can switch between Session-wise and Coupled (Start → End) anytime.

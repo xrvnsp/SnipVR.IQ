@@ -45,6 +45,27 @@ fn get_default_export_dir() -> String {
         .to_string()
 }
 
+fn resolve_export_dir(export_dir: &str) -> PathBuf {
+    let trimmed = export_dir.trim();
+    if trimmed.is_empty() {
+        PathBuf::from(get_default_export_dir())
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+fn normalize_win_path(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        return s.replace('/', "\\");
+    }
+    #[cfg(not(windows))]
+    {
+        s
+    }
+}
+
 
 
 #[tauri::command]
@@ -164,15 +185,33 @@ fn open_url(url: String) -> Result<(), String> {
 
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
-    let _ = fs::create_dir_all(&path);
+    let target = resolve_export_dir(&path);
+    fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
+    let win_path = normalize_win_path(&target);
     #[cfg(windows)]
     {
         Command::new("explorer")
-            .arg(&path)
+            .arg(&win_path)
             .spawn()
             .map_err(|e| format!("Failed to open folder: {e}"))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn cmd_open_qa_folder(export_dir: String) -> Result<String, String> {
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let qa_dir = resolve_export_dir(&export_dir).join("QA").join(today);
+    fs::create_dir_all(&qa_dir).map_err(|e| format!("Failed to create QA folder: {e}"))?;
+    let win_path = normalize_win_path(&qa_dir);
+    #[cfg(windows)]
+    {
+        Command::new("explorer")
+            .arg(&win_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open QA folder: {e}"))?;
+    }
+    Ok(win_path)
 }
 
 #[tauri::command]
@@ -241,7 +280,7 @@ async fn cmd_compress_video_49mb(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "video".into());
     let today = Local::now().format("%Y-%m-%d").to_string();
-    let qa_vid_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Videos");
+    let qa_vid_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Videos");
     let _ = fs::create_dir_all(&qa_vid_dir);
     let out_path = qa_vid_dir
         .join(format!("{}_49mb.mp4", stem))
@@ -363,7 +402,7 @@ async fn cmd_qa_pull_todays_media(
     } else {
         ("/sdcard/Oculus/VideoShots", vec![".mp4"], "Videos")
     };
-    let dest = PathBuf::from(export_dir).join("QA").join(today).join(sub);
+    let dest = resolve_export_dir(&export_dir).join("QA").join(today).join(sub);
     tauri::async_runtime::spawn_blocking(move || adb::pull_todays_quest_media(&app, remote, &exts, &dest))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -544,7 +583,7 @@ fn cmd_qa_save_trimmed_session(
 
     let today = Local::now().format("%Y-%m-%d").to_string();
     let stamp = Local::now().format("%H%M%S").to_string();
-    let dest_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Logs");
+    let dest_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Logs");
     fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create QA Logs folder: {e}"))?;
 
     let safe_pkg: String = s
@@ -739,7 +778,7 @@ fn cmd_qa_save_repro_steps(
 ) -> Result<String, String> {
     let today = Local::now().format("%Y-%m-%d").to_string();
     let stamp = Local::now().format("%H%M%S").to_string();
-    let dest_dir = PathBuf::from(&export_dir).join("QA").join(today).join("Logs");
+    let dest_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Logs");
     fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create QA Logs folder: {e}"))?;
     let safe_pkg: String = package
         .chars()
@@ -754,20 +793,24 @@ fn cmd_qa_save_repro_steps(
 fn cmd_qa_save_session(
     state: State<'_, AppState>,
     session_index: usize,
-    output_path: String,
-) -> Result<usize, String> {
+    export_dir: String,
+) -> Result<(usize, String), String> {
     let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
     let s = sessions.get(session_index).ok_or("Invalid session index")?;
-    if let Some(parent) = Path::new(&output_path).parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let dest_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Logs");
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create QA Logs folder: {e}"))?;
+    let safe_pkg: String = s.package.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' }).collect();
+    let safe_ts: String = s.start_ts.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let safe_pid: String = s.pid.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let out_path = dest_dir.join(format!("{}_{}_PID{}.txt", safe_pkg, safe_ts, safe_pid));
     let header = format!(
         "# App: {} (PID {})\n# Session: {} -> {} ({})\n# Lines: {} | Errors: {}\n\n",
         s.package, s.pid, s.start_ts, s.end_ts, s.duration_str, s.line_count, s.error_count
     );
-    fs::write(&output_path, header + &s.lines.join("\n"))
+    fs::write(&out_path, header + &s.lines.join("\n"))
         .map_err(|e| format!("Failed to write log file: {e}"))?;
-    Ok(s.line_count)
+    Ok((s.line_count, normalize_win_path(&out_path)))
 }
 
 #[tauri::command]
@@ -778,7 +821,7 @@ fn cmd_qa_save_full_log(state: State<'_, AppState>, export_dir: String) -> Resul
     }
     let today = Local::now().format("%Y-%m-%d").to_string();
     let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let dest_dir = PathBuf::from(export_dir).join("QA").join(today).join("Logs");
+    let dest_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Logs");
     let _ = fs::create_dir_all(&dest_dir);
     let out_path = dest_dir.join(format!("full_device_logcat_{}.txt", stamp));
     fs::copy(&raw_file, &out_path).map_err(|e| format!("Failed to save full log: {e}"))?;
@@ -795,14 +838,14 @@ fn cmd_qa_start_live_log(
     if state.live_active.load(Ordering::Relaxed) {
         return Err("Live debug log stream is already running.".into());
     }
-    adb::ensure_quest_connected(&app)?;
+    let dev_id = adb::ensure_quest_connected(&app)?;
 
     let today = Local::now().format("%Y-%m-%d").to_string();
     let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let dest_dir = PathBuf::from(export_dir).join("QA").join(today).join("Logs");
+    let dest_dir = resolve_export_dir(&export_dir).join("QA").join(today).join("Logs");
     fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create log folder: {e}"))?;
     let out_path = dest_dir.join(format!("live_debug_log_{}.txt", stamp));
-    let out_path_str = out_path.to_string_lossy().to_string();
+    let out_path_str = normalize_win_path(&out_path);
 
     let file = File::create(&out_path).map_err(|e| format!("Failed to create log file: {e}"))?;
     let adb_bin = analyzer::find_binary(&app, "adb.exe");
@@ -810,7 +853,7 @@ fn cmd_qa_start_live_log(
     let mut cmd = Command::new(&adb_bin);
     analyzer::hide_console(&mut cmd);
     let mut child = cmd
-        .args(["logcat", "-v", "threadtime"])
+        .args(["-s", &dev_id, "logcat", "-v", "threadtime"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -854,7 +897,7 @@ fn cmd_qa_start_live_log(
                         lines_ctr.fetch_add(1, Ordering::Relaxed);
                         bytes_ctr.fetch_add(n as u64, Ordering::Relaxed);
                         since_flush += 1;
-                        if since_flush >= 100 {
+                        if since_flush >= 20 {
                             let _ = writer.flush();
                             since_flush = 0;
                         }
@@ -890,6 +933,8 @@ fn cmd_qa_stop_live_log(state: State<'_, AppState>) -> Result<LiveLogStatus, Str
             let _ = child.wait();
         }
     }
+    // Give the writer thread a moment to flush remaining buffered lines to disk
+    std::thread::sleep(std::time::Duration::from_millis(180));
     let output_path = state.live_path.lock().ok().and_then(|p| p.clone());
     Ok(LiveLogStatus {
         active: false,
@@ -922,6 +967,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_default_export_dir,
             open_folder,
+            cmd_open_qa_folder,
             open_url,
             cmd_check_update,
             cmd_download_and_install_update,

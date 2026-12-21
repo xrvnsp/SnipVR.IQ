@@ -1,4 +1,4 @@
-const APP_VERSION = "2.3.1";
+const APP_VERSION = "2.3.2";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -718,8 +718,12 @@ function appendQaConsole(msg) {
 }
 
 document.getElementById("btn-qa-open").addEventListener("click", async () => {
-  const today = new Date().toISOString().slice(0, 10);
-  await invoke("open_folder", { path: `${state.exportDir}\\QA\\${today}` });
+  try {
+    const opened = await invoke("cmd_open_qa_folder", { exportDir: state.exportDir });
+    setFooter(`Opened QA folder: ${opened}`);
+  } catch (err) {
+    await message(String(err), { title: "Open QA Folder Error", kind: "warning" });
+  }
 });
 
 document.getElementById("btn-qa-shots").addEventListener("click", async () => {
@@ -1246,19 +1250,17 @@ document.getElementById("btn-qa-save-sess").addEventListener("click", async () =
     await message("Click 'Pull Last App Run Logs' first and select a session row.", { title: "Select a Session" });
     return;
   }
-  const s = state.qaSessions[state.selectedSessionIdx];
-  const today = new Date().toISOString().slice(0, 10);
-  const safePkg = s.package.replace(/[^A-Za-z0-9._-]/g, "_");
-  const safeTs = s.start_ts.replace(/[^A-Za-z0-9]/g, "_");
-  const outPath = await save({
-    title: "Save App Session Log As",
-    defaultPath: `${state.exportDir}\\QA\\${today}\\Logs\\${safePkg}_${safeTs}_PID${s.pid}.txt`,
-    filters: [{ name: "Text Log", extensions: ["txt", "log"] }],
-  });
-  if (!outPath) return;
-  const count = await invoke("cmd_qa_save_session", { sessionIndex: state.selectedSessionIdx, outputPath: outPath });
-  setQaStatus(`Saved ${count.toLocaleString()} lines`);
-  await message(`Saved ${count.toLocaleString()} log line(s) to:\n${outPath}`, { title: "Session Log Saved" });
+  try {
+    const [count, outPath] = await invoke("cmd_qa_save_session", {
+      sessionIndex: state.selectedSessionIdx,
+      exportDir: state.exportDir,
+    });
+    setQaStatus(`Saved ${count.toLocaleString()} lines to QA/Logs`);
+    appendQaConsole(`\n[SESSION LOG SAVED] ${outPath}`);
+    await message(`Saved ${count.toLocaleString()} log line(s) to QA folder:\n${outPath}`, { title: "Session Log Saved" });
+  } catch (err) {
+    await message(String(err), { title: "Save Session Log Error", kind: "error" });
+  }
 });
 
 
