@@ -732,7 +732,7 @@ fn collect_apk_and_obb_files(paths: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut apks: Vec<PathBuf> = Vec::new();
     let mut obbs: Vec<PathBuf> = Vec::new();
 
-    let mut visit_dir = |dir: &Path, depth: u8| {
+    fn visit_dir(dir: &Path, depth: u8, apks: &mut Vec<PathBuf>, obbs: &mut Vec<PathBuf>) {
         let mut stack = vec![(dir.to_path_buf(), depth)];
         while let Some((cur, d)) = stack.pop() {
             if let Ok(entries) = fs::read_dir(&cur) {
@@ -750,12 +750,12 @@ fn collect_apk_and_obb_files(paths: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 }
             }
         }
-    };
+    }
 
     for raw in paths {
         let p = PathBuf::from(raw);
         if p.is_dir() {
-            visit_dir(&p, 2);
+            visit_dir(&p, 2, &mut apks, &mut obbs);
         } else if p.is_file() {
             match p.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()).as_deref() {
                 Some("apk") => apks.push(p),
