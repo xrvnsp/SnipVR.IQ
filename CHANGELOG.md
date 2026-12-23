@@ -2,6 +2,10 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.4.0] - 2026-12-23
+### Added
+- **Full APK + OBB Sideloading**: Drag & drop `.apk`, `.obb`, both together, or a full build folder into the Dev tab (or click **Browse APK / OBB** / **Install Build Folder**). Automatically installs `.apk` (`adb install -r -d`), auto-detects matching companion `.obb` files, creates `/sdcard/Android/obb/<package>/`, pushes all `.obb` files, and auto-launches the app only after OBB transfer finishes.
+
 ## [2.3.2] - 2026-12-21
 ### Fixed
 - **QA Folder Navigation & Date Mismatch**: Replaced JS UTC date path building with a dedicated Rust `cmd_open_qa_folder` command that uses local time, normalizes Windows backslashes for `explorer.exe`, and falls back to the default `Videos\SnipVR.IQ` directory if `export_dir` is empty.

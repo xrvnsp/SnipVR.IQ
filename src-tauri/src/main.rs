@@ -376,6 +376,43 @@ async fn cmd_quest_app_action(app: AppHandle, package: String, action: String) -
 }
 
 #[tauri::command]
+async fn cmd_install_packages(app: AppHandle, paths: Vec<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || adb::install_packages_to_quest(&app, &paths))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+fn cmd_paths_have_installables(paths: Vec<String>) -> bool {
+    for raw in paths {
+        let p = Path::new(&raw);
+        if p.is_file() {
+            if matches!(
+                p.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()).as_deref(),
+                Some("apk" | "obb")
+            ) {
+                return true;
+            }
+        } else if p.is_dir() {
+            if let Ok(entries) = fs::read_dir(p) {
+                for e in entries.flatten() {
+                    let fp = e.path();
+                    if fp.is_file()
+                        && matches!(
+                            fp.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()).as_deref(),
+                            Some("apk" | "obb")
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+#[tauri::command]
 async fn cmd_install_apk(app: AppHandle, apk_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || adb::install_apk_to_quest(&app, &apk_path))
         .await
@@ -984,6 +1021,8 @@ fn main() {
             cmd_list_quest_apps,
             cmd_quest_app_action,
             cmd_install_apk,
+            cmd_install_packages,
+            cmd_paths_have_installables,
             cmd_copy_latest_screenshot,
             cmd_qa_pull_todays_media,
             cmd_qa_scan_sessions,

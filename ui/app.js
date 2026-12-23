@@ -1,4 +1,4 @@
-const APP_VERSION = "2.3.2";
+const APP_VERSION = "2.4.0";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -1455,46 +1455,51 @@ document.getElementById("btn-dev-refresh-apps").addEventListener("click", refres
 document.getElementById("chk-dev-all-apps").addEventListener("change", refreshQuestApps);
 
 // ------------------------------------------------------------
-// APK Sideloader (Global Drag & Drop + Dev Tab Button)
+// APK + OBB Sideloader (Global Drag & Drop + Dev Tab Buttons)
 // ------------------------------------------------------------
-async function installApks(apkPaths) {
-  for (let i = 0; i < apkPaths.length; i++) {
-    const apk = apkPaths[i];
-    const fname = apk.split(/[\\/]/).pop();
-    showProgress(`Installing APK (${i + 1}/${apkPaths.length}): ${fname} -> Meta Quest...`, 100, true);
-    setQaStatus(`Installing ${fname}...`);
-    try {
-      const res = await invoke("cmd_install_apk", { apkPath: apk });
-      showProgress(`✓ Installed ${fname} on Meta Quest!`, 100, false);
-      appendQaConsole(`\n[APK INSTALL] ✓ ${res}`);
-      setQaStatus(`Installed & launched ${fname}`);
-      setFooter(res);
-      if (state.devApps.length > 0) {
-        refreshQuestApps();
-      }
-      await message(res, { title: "APK Installed & Launched", kind: "info" });
-    } catch (err) {
-      hideProgress();
-      appendQaConsole(`\n[APK INSTALL ERROR] ${fname}: ${err}`);
-      setQaStatus("APK Install Failed");
-      await message(`Failed to install ${fname}:\n${err}`, { title: "APK Install Failed", kind: "error" });
+async function installPackages(paths) {
+  if (!paths || !paths.length) return;
+  const names = paths.map((p) => p.split(/[\\/]/).pop()).join(", ");
+  showProgress(`Installing APK / pushing OBB to Meta Quest: ${names}...`, 100, true);
+  setQaStatus(`Sideloading ${names}...`);
+  try {
+    const res = await invoke("cmd_install_packages", { paths });
+    showProgress("✓ APK / OBB install complete!", 100, false);
+    appendQaConsole(`\n[APK / OBB INSTALL]\n${res}`);
+    setQaStatus("APK / OBB installed on Meta Quest");
+    setFooter(res.split("\n")[0] || "APK / OBB installed");
+    if (state.devApps.length > 0) {
+      refreshQuestApps();
     }
+    await message(res, { title: "APK / OBB Installed", kind: "success" });
+  } catch (err) {
+    hideProgress();
+    appendQaConsole(`\n[APK / OBB INSTALL ERROR] ${err}`);
+    setQaStatus("APK / OBB Install Failed");
+    await message(`Failed to install:\n${err}`, { title: "Install Failed", kind: "error" });
   }
   hideProgress();
 }
 
-async function pickAndInstallApk() {
+async function pickAndInstallApkOrObb() {
   const picked = await open({
     multiple: true,
-    filters: [{ name: "Android APK", extensions: ["apk"] }],
+    filters: [{ name: "Quest APK / OBB", extensions: ["apk", "obb"] }],
   });
   if (!picked) return;
   const arr = Array.isArray(picked) ? picked : [picked];
-  await installApks(arr);
+  await installPackages(arr);
 }
 
-document.getElementById("btn-dev-apk").addEventListener("click", pickAndInstallApk);
-document.getElementById("dev-apk-drop-zone").addEventListener("click", pickAndInstallApk);
+async function pickAndInstallBuildFolder() {
+  const picked = await open({ directory: true, title: "Select Build Folder (APK + OBB)" });
+  if (!picked) return;
+  await installPackages([picked]);
+}
+
+document.getElementById("btn-dev-apk").addEventListener("click", pickAndInstallApkOrObb);
+document.getElementById("dev-apk-drop-zone").addEventListener("click", pickAndInstallApkOrObb);
+document.getElementById("btn-dev-build-folder")?.addEventListener("click", pickAndInstallBuildFolder);
 
 // ------------------------------------------------------------
 // Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
@@ -1524,10 +1529,31 @@ async function init() {
     if (apkDz) apkDz.classList.remove("drag-over");
     const paths = ev.payload?.paths || [];
     if (!paths.length) return;
-    const apks = paths.filter((p) => p.toLowerCase().endsWith(".apk"));
-    const rest = paths.filter((p) => !p.toLowerCase().endsWith(".apk"));
-    if (apks.length) await installApks(apks);
-    if (rest.length) await enqueueAndAnalyze(rest);
+    const directInstallables = paths.filter((p) => {
+      const low = p.toLowerCase();
+      return low.endsWith(".apk") || low.endsWith(".obb");
+    });
+    const rest = paths.filter((p) => {
+      const low = p.toLowerCase();
+      return !low.endsWith(".apk") && !low.endsWith(".obb");
+    });
+
+    // Check if dropped folder(s) contain .apk/.obb files (e.g. Unity/Unreal Quest build folder)
+    let hasFolderInstallables = false;
+    if (rest.length) {
+      try {
+        hasFolderInstallables = await invoke("cmd_paths_have_installables", { paths: rest });
+      } catch (_) {}
+    }
+
+    if (directInstallables.length || hasFolderInstallables) {
+      await installPackages(hasFolderInstallables ? paths : directInstallables);
+      if (!hasFolderInstallables && rest.length) {
+        await enqueueAndAnalyze(rest);
+      }
+    } else if (rest.length) {
+      await enqueueAndAnalyze(rest);
+    }
   });
 
   await refreshQuestStatus();

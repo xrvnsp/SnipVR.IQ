@@ -710,6 +710,175 @@ pub fn install_apk_to_quest(app: &AppHandle, apk_path: &str) -> Result<String, S
     }
 }
 
+
+fn extract_obb_package(obb_path: &Path) -> Option<String> {
+    let fname = obb_path.file_name()?.to_string_lossy().to_string();
+    // Standard Android/Meta Quest OBB naming: main.<ver>.<package>.obb or patch.<ver>.<package>.obb
+    let re = Regex::new(r"^(?:main|patch)\.\d+\.([A-Za-z0-9_\.]+)\.obb$").ok()?;
+    if let Some(c) = re.captures(&fname) {
+        return Some(c[1].to_string());
+    }
+    // Fallback: if parent directory looks like a Java/Android package name (e.g. com.company.app)
+    if let Some(parent) = obb_path.parent().and_then(|p| p.file_name()) {
+        let pname = parent.to_string_lossy().to_string();
+        if pname.contains('.') && pname.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
+            return Some(pname);
+        }
+    }
+    None
+}
+
+fn collect_apk_and_obb_files(paths: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut apks: Vec<PathBuf> = Vec::new();
+    let mut obbs: Vec<PathBuf> = Vec::new();
+
+    let mut visit_dir = |dir: &Path, depth: u8| {
+        let mut stack = vec![(dir.to_path_buf(), depth)];
+        while let Some((cur, d)) = stack.pop() {
+            if let Ok(entries) = fs::read_dir(&cur) {
+                for entry in entries.flatten() {
+                    let fp = entry.path();
+                    if fp.is_file() {
+                        match fp.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()).as_deref() {
+                            Some("apk") => apks.push(fp),
+                            Some("obb") => obbs.push(fp),
+                            _ => {}
+                        }
+                    } else if fp.is_dir() && d > 0 {
+                        stack.push((fp, d - 1));
+                    }
+                }
+            }
+        }
+    };
+
+    for raw in paths {
+        let p = PathBuf::from(raw);
+        if p.is_dir() {
+            visit_dir(&p, 2);
+        } else if p.is_file() {
+            match p.extension().and_then(|s| s.to_str()).map(|s| s.to_lowercase()).as_deref() {
+                Some("apk") => apks.push(p),
+                Some("obb") => obbs.push(p),
+                _ => {}
+            }
+        }
+    }
+
+    apks.sort();
+    apks.dedup();
+    obbs.sort();
+    obbs.dedup();
+    (apks, obbs)
+}
+
+pub fn install_packages_to_quest(app: &AppHandle, input_paths: &[String]) -> Result<String, String> {
+    let dev_id = ensure_quest_connected(app)?;
+    let (apks, mut obbs) = collect_apk_and_obb_files(input_paths);
+
+    if apks.is_empty() && obbs.is_empty() {
+        return Err("No .apk or .obb files found in the selected path(s).".into());
+    }
+
+    let mut summary: Vec<String> = Vec::new();
+    let mut last_installed_pkg: Option<String> = None;
+
+    // 1. Install all APKs first (without launching yet so OBBs can be pushed before launch)
+    for apk in &apks {
+        let apk_str = apk.to_string_lossy().to_string();
+        let fname = apk
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| apk_str.clone());
+        let out = run_adb(app, &["-s", &dev_id, "install", "-r", "-d", &apk_str])?;
+        if out.contains("Success") {
+            summary.push(format!("✓ APK installed: {}", fname));
+            if let Ok(apps) = list_quest_apps(app, "") {
+                if let Some(latest) = apps.first() {
+                    last_installed_pkg = Some(latest.package.clone());
+                }
+            }
+        } else {
+            summary.push(format!("• APK {}: {}", fname, out.trim()));
+        }
+    }
+
+    // 2. If user only selected/dropped an .apk, auto-detect matching companion .obb files in the same folder
+    if !apks.is_empty() && obbs.is_empty() {
+        if let Some(ref pkg) = last_installed_pkg {
+            for apk in &apks {
+                if let Some(parent) = apk.parent() {
+                    if let Ok(entries) = fs::read_dir(parent) {
+                        for entry in entries.flatten() {
+                            let fp = entry.path();
+                            if fp.is_file()
+                                && fp.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("obb")).unwrap_or(false)
+                            {
+                                if extract_obb_package(&fp).as_deref() == Some(pkg.as_str()) {
+                                    obbs.push(fp);
+                                }
+                            }
+                        }
+                    }
+                    // Also check <parent>/<pkg>/*.obb (common Unity/SideQuest folder layout)
+                    let pkg_sub = parent.join(pkg);
+                    if pkg_sub.is_dir() {
+                        if let Ok(entries) = fs::read_dir(&pkg_sub) {
+                            for entry in entries.flatten() {
+                                let fp = entry.path();
+                                if fp.is_file()
+                                    && fp.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("obb")).unwrap_or(false)
+                                {
+                                    obbs.push(fp);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            obbs.sort();
+            obbs.dedup();
+        }
+    }
+
+    // 3. Push all OBB expansion files into /sdcard/Android/obb/<package>/
+    let mut pushed_obb_pkg: Option<String> = None;
+    for obb in &obbs {
+        let obb_str = obb.to_string_lossy().to_string();
+        let fname = obb
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| obb_str.clone());
+        let pkg = extract_obb_package(obb)
+            .or_else(|| last_installed_pkg.clone())
+            .ok_or_else(|| {
+                format!(
+                    "Could not detect package name for {}. Name it as main.<ver>.<package>.obb or drop it together with the .apk.",
+                    fname
+                )
+            })?;
+        let remote_dir = format!("/sdcard/Android/obb/{}", pkg);
+        let remote_file = format!("{}/{}", remote_dir, fname);
+        let _ = run_adb(app, &["-s", &dev_id, "shell", "mkdir", "-p", &remote_dir])?;
+        run_adb(app, &["-s", &dev_id, "push", &obb_str, &remote_file])?;
+        pushed_obb_pkg = Some(pkg.clone());
+        summary.push(format!("✓ OBB pushed: {} -> {}", fname, remote_dir));
+    }
+
+    // 4. Auto-launch the installed app AFTER all OBB files are in place
+    if !apks.is_empty() {
+        let launch_pkg = last_installed_pkg.or(pushed_obb_pkg);
+        if let Some(pkg) = launch_pkg {
+            match quest_app_action(app, &pkg, "launch") {
+                Ok(_) => summary.push(format!("▶ Auto-launched {} on Meta Quest!", pkg)),
+                Err(e) => summary.push(format!("(Auto-launch skipped: {})", e)),
+            }
+        }
+    }
+
+    Ok(summary.join("\n"))
+}
+
 pub fn enable_wireless_adb(app: &AppHandle) -> Result<String, String> {
     ensure_quest_connected(app)?;
     let ip_out = run_adb(app, &["shell", "ip -f inet addr show wlan0"])?;
