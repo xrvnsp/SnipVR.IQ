@@ -1,4 +1,4 @@
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.5.1";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -1509,59 +1509,139 @@ document.getElementById("btn-dev-build-folder")?.addEventListener("click", pickA
 // ------------------------------------------------------------
 // Bootstrap: Default Dir, Live Progress Events, Native Drag-and-Drop, Quest Poll
 // ------------------------------------------------------------
-async function init() {
-  state.exportDir = await invoke("get_default_export_dir");
-  document.getElementById("export-dir-label").textContent = state.exportDir;
+let _lastDropStamp = 0;
 
-  await listen("progress", (ev) => {
-    const { label, percent } = ev.payload;
-    showProgress(label, percent);
-  });
-
-  // Native Tauri v2 Drag-and-Drop (zero crashes on Win64!)
+function showDragHoverUI() {
   const dz = document.getElementById("drop-zone");
   const apkDz = document.getElementById("dev-apk-drop-zone");
-  await listen("tauri://drag-enter", () => {
-    if (dz) dz.classList.add("drag-over");
-    if (apkDz) apkDz.classList.add("drag-over");
-  });
-  await listen("tauri://drag-leave", () => {
-    if (dz) dz.classList.remove("drag-over");
-    if (apkDz) apkDz.classList.remove("drag-over");
-  });
-  await listen("tauri://drag-drop", async (ev) => {
-    if (dz) dz.classList.remove("drag-over");
-    if (apkDz) apkDz.classList.remove("drag-over");
-    const paths = ev.payload?.paths || [];
-    if (!paths.length) return;
-    const directInstallables = paths.filter((p) => {
-      const low = p.toLowerCase();
-      return low.endsWith(".apk") || low.endsWith(".obb");
-    });
-    const rest = paths.filter((p) => {
-      const low = p.toLowerCase();
-      return !low.endsWith(".apk") && !low.endsWith(".obb");
-    });
-
-    // Check if dropped folder(s) contain .apk/.obb files (e.g. Unity/Unreal Quest build folder)
-    let hasFolderInstallables = false;
-    if (rest.length) {
-      try {
-        hasFolderInstallables = await invoke("cmd_paths_have_installables", { paths: rest });
-      } catch (_) {}
-    }
-
-    if (directInstallables.length || hasFolderInstallables) {
-      await installPackages(hasFolderInstallables ? paths : directInstallables);
-      if (!hasFolderInstallables && rest.length) {
-        await enqueueAndAnalyze(rest);
+  const overlay = document.getElementById("global-drag-overlay");
+  const titleEl = document.getElementById("global-drag-title");
+  const subEl = document.getElementById("global-drag-sub");
+  if (dz) dz.classList.add("drag-over");
+  if (apkDz) apkDz.classList.add("drag-over");
+  if (overlay) {
+    const isDevTab = document.getElementById("tab-dev")?.classList.contains("active");
+    if (titleEl && subEl) {
+      if (isDevTab) {
+        titleEl.textContent = "DROP .APK, .OBB, OR BUILD FOLDER TO SIDELOAD";
+        subEl.textContent = "Installs .apk, pushes .obb to /sdcard/Android/obb/<pkg>/ & auto-launches on Quest";
+      } else {
+        titleEl.textContent = "DROP VIDEOS, .APK, .OBB, OR BUILD FOLDER HERE";
+        subEl.textContent = "Videos auto-queue for trimming · .apk / .obb / build folders sideload straight to Quest";
       }
-    } else if (rest.length) {
+    }
+    overlay.classList.remove("hidden");
+  }
+}
+
+function hideDragHoverUI() {
+  const dz = document.getElementById("drop-zone");
+  const apkDz = document.getElementById("dev-apk-drop-zone");
+  const overlay = document.getElementById("global-drag-overlay");
+  if (dz) dz.classList.remove("drag-over");
+  if (apkDz) apkDz.classList.remove("drag-over");
+  if (overlay) overlay.classList.add("hidden");
+}
+
+async function handleDroppedPaths(paths) {
+  hideDragHoverUI();
+  if (!Array.isArray(paths) || !paths.length) return;
+  const now = Date.now();
+  if (now - _lastDropStamp < 300) return;
+  _lastDropStamp = now;
+
+  const directInstallables = paths.filter((p) => {
+    const low = String(p).toLowerCase();
+    return low.endsWith(".apk") || low.endsWith(".obb");
+  });
+  const rest = paths.filter((p) => {
+    const low = String(p).toLowerCase();
+    return !low.endsWith(".apk") && !low.endsWith(".obb");
+  });
+
+  // Check if dropped folder(s) contain .apk/.obb files (e.g. Unity/Unreal Quest build folder)
+  let hasFolderInstallables = false;
+  if (rest.length) {
+    try {
+      hasFolderInstallables = await invoke("cmd_paths_have_installables", { paths: rest });
+    } catch (_) {}
+  }
+
+  if (directInstallables.length || hasFolderInstallables) {
+    await installPackages(hasFolderInstallables ? paths : directInstallables);
+    if (!hasFolderInstallables && rest.length) {
       await enqueueAndAnalyze(rest);
     }
-  });
+  } else if (rest.length) {
+    await enqueueAndAnalyze(rest);
+  }
+}
 
-  await refreshQuestStatus();
+async function initNativeDragAndDrop() {
+  // Primary Tauri v2 API: getCurrentWebview().onDragDropEvent
+  let boundWebviewApi = false;
+  try {
+    const getWebview =
+      window.__TAURI__?.webview?.getCurrentWebview ||
+      window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow;
+    if (typeof getWebview === "function") {
+      const wv = getWebview();
+      if (wv && typeof wv.onDragDropEvent === "function") {
+        await wv.onDragDropEvent(async (ev) => {
+          const p = ev?.payload;
+          if (!p) return;
+          if (p.type === "enter" || p.type === "over") {
+            showDragHoverUI();
+          } else if (p.type === "leave") {
+            hideDragHoverUI();
+          } else if (p.type === "drop") {
+            await handleDroppedPaths(p.paths || []);
+          }
+        });
+        boundWebviewApi = true;
+      }
+    }
+  } catch (err) {
+    console.warn("onDragDropEvent unavailable, falling back to event.listen:", err);
+  }
+
+  if (!boundWebviewApi) {
+    await listen("tauri://drag-enter", () => showDragHoverUI());
+    await listen("tauri://drag-over", () => showDragHoverUI());
+    await listen("tauri://drag-leave", () => hideDragHoverUI());
+    await listen("tauri://drag-drop", async (ev) => {
+      await handleDroppedPaths(ev?.payload?.paths || []);
+    });
+  }
+}
+
+async function init() {
+  try {
+    state.exportDir = await invoke("get_default_export_dir");
+    const label = document.getElementById("export-dir-label");
+    if (label) label.textContent = state.exportDir;
+  } catch (err) {
+    console.warn("get_default_export_dir failed:", err);
+  }
+
+  try {
+    await listen("progress", (ev) => {
+      const { label, percent } = ev.payload;
+      showProgress(label, percent);
+    });
+  } catch (err) {
+    console.warn("progress listener failed:", err);
+  }
+
+  try {
+    await initNativeDragAndDrop();
+  } catch (err) {
+    console.warn("drag-and-drop init failed:", err);
+  }
+
+  try {
+    await refreshQuestStatus();
+  } catch (_) {}
   setInterval(refreshQuestStatus, 8000);
 }
 
@@ -1888,5 +1968,6 @@ const verBadge = document.getElementById("app-version-badge");
 if (verBadge) verBadge.textContent = `RUST · v${APP_VERSION}`;
 
 initOnboarding();
+init();
 setTimeout(() => checkForAppUpdates(false), 2000);
 setInterval(() => checkForAppUpdates(false), 30 * 60 * 1000);

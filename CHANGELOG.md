@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.5.1
+- **Fixed Dev Tab & Global Drag-and-Drop**: Restored missing `init()` bootstrap call so native Tauri v2 drag-and-drop (`onDragDropEvent` + `tauri://drag-*` fallback), live progress listeners, and Quest status polling initialize reliably on startup.
+- **Floating Drag-and-Drop Hover Overlay**: Added a high-contrast floating drop panel that appears immediately when dragging `.apk`, `.obb`, build folders, or videos over the window, with Dev-tab-specific sideload guidance.
+
 All notable changes to **SnipVR.IQ** are documented in this file.
 
 ## [2.5.0] - 2026-12-24

@@ -1875,3 +1875,53 @@ html, body {
   padding: 1px 5px;
   white-space: nowrap;
 }
+
+/* ============================================================
+   Floating Drag-and-Drop Hover Overlay Panel
+   ============================================================ */
+.global-drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  pointer-events: none;
+  background: rgba(10, 12, 22, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.global-drag-overlay.hidden {
+  display: none !important;
+}
+
+.global-drag-panel {
+  width: min(620px, 90vw);
+  background: var(--surface);
+  border: 4px dashed var(--yellow);
+  box-shadow: 10px 10px 0px var(--shadow-col);
+  padding: 32px 28px;
+  text-align: center;
+}
+
+.global-drag-icon {
+  font-size: 40px;
+  line-height: 1;
+  color: var(--orange);
+  margin-bottom: 12px;
+}
+
+.global-drag-title {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  color: var(--ink);
+}
+
+.global-drag-sub {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
