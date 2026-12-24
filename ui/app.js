@@ -1,4 +1,4 @@
-const APP_VERSION = "2.4.1";
+const APP_VERSION = "2.5.0";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -1176,12 +1176,14 @@ document.getElementById("btn-qa-repro").addEventListener("click", async () => {
   try {
     currentReproReport = await invoke("cmd_qa_extract_repro_steps", { sessionIndex: state.selectedSessionIdx });
     document.getElementById("repro-pkg-badge").textContent = `(${currentReproReport.package})`;
+    const verPart = currentReproReport.app_version ? `  |  App v${currentReproReport.app_version}` : "";
+    const srcPart = currentReproReport.source ? `  |  Source: ${currentReproReport.source}` : "";
     document.getElementById("repro-summary-top").textContent =
-      `Session: ${currentReproReport.window} (${currentReproReport.duration_str})  |  Extracted Steps: ${currentReproReport.steps.length}`;
+      `Session: ${currentReproReport.window} (${currentReproReport.duration_str})${verPart}${srcPart}  |  Steps: ${currentReproReport.steps.length}`;
     const listEl = document.getElementById("repro-steps-list");
     listEl.innerHTML = "";
     if (!currentReproReport.steps.length) {
-      listEl.innerHTML = `<div class="repro-row"><div class="repro-msg">No high-signal lifecycle, scene, UI, or error events found in this session. Add <strong>Debug.Log("[QA_STEP] ...")</strong> in Unity for exact step-by-step trails.</div></div>`;
+      listEl.innerHTML = `<div class="repro-row"><div class="repro-msg">No high-signal milestone, lifecycle, scene, UI, or error events found in this session. Add <strong>Debug.Log("[QA_STEP] ...")</strong> in Unity for exact step-by-step trails.</div></div>`;
     } else {
       for (const st of currentReproReport.steps) {
         const row = document.createElement("div");
@@ -1192,13 +1194,16 @@ document.getElementById("btn-qa-repro").addEventListener("click", async () => {
         const ts = document.createElement("span");
         ts.className = "repro-ts";
         ts.textContent = st.ts;
+        const delta = document.createElement("span");
+        delta.className = "repro-delta";
+        delta.textContent = st.delta_str || "start";
         const cat = document.createElement("span");
         cat.className = "repro-cat";
         cat.textContent = st.category;
         const msg = document.createElement("span");
         msg.className = "repro-msg";
         msg.textContent = st.summary;
-        row.append(num, ts, cat, msg);
+        row.append(num, ts, delta, cat, msg);
         listEl.appendChild(row);
       }
     }

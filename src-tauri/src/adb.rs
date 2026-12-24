@@ -331,6 +331,33 @@ fn fmt_hms(sec: f64) -> String {
     }
 }
 
+
+pub fn list_freeaura_stc_logs(app: &AppHandle) -> Vec<String> {
+    let Ok(dev_id) = ensure_quest_connected(app) else {
+        return Vec::new();
+    };
+    let out = run_adb_timeout(
+        app,
+        &["-s", &dev_id, "shell", "ls", "-1", crate::repro::FREEAURA_STC_DIR],
+        6,
+    )
+    .unwrap_or_default();
+    let mut files: Vec<String> = out
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| l.starts_with("STCClient_") && l.ends_with(".log"))
+        .collect();
+    // Lexicographical descending order = newest YYYY-MM-DD_HH-mm-ss first
+    files.sort_by(|a, b| b.cmp(a));
+    files
+}
+
+pub fn read_freeaura_stc_log(app: &AppHandle, file_name: &str) -> Result<String, String> {
+    let dev_id = ensure_quest_connected(app)?;
+    let remote = format!("{}/{}", crate::repro::FREEAURA_STC_DIR, file_name);
+    run_adb_timeout(app, &["-s", &dev_id, "shell", "cat", &remote], 15)
+}
+
 pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool, couple_sessions: bool) -> Result<(LogScanResponse, Vec<String>), String> {
     let dev_id = ensure_quest_connected(app)?;
     let raw = run_adb_timeout(
@@ -635,6 +662,44 @@ pub fn scan_quest_app_sessions(app: &AppHandle, include_system: bool, couple_ses
             is_skillveri: pkg_low.contains("skillveri"),
             lines: lines_out,
         });
+    }
+
+    // Fallback: include recent FreeAura STCLogs files on headset that are no longer in logcat buffer
+    let stc_files = list_freeaura_stc_logs(app);
+    if !stc_files.is_empty() {
+        let ref_year = Local::now().format("%Y").to_string().parse::<i32>().unwrap_or(2026);
+        let existing_freeaura_ms: Vec<i64> = sessions
+            .iter()
+            .filter(|s| s.package == crate::repro::FREEAURA_PKG)
+            .filter_map(|s| crate::repro::parse_logcat_ts(&format!("{}.000", s.start_ts), ref_year).map(|x| x.1))
+            .collect();
+
+        for fname in stc_files.into_iter().take(5) {
+            if let Ok(content) = read_freeaura_stc_log(app, &fname) {
+                let parsed = crate::repro::parse_stc_log_content(&fname, &content, ref_year);
+                if parsed.filtered_lines.is_empty() {
+                    continue;
+                }
+                let stc_start_ms = crate::repro::parse_logcat_ts(&parsed.start_ts, ref_year).map(|x| x.1);
+                let covered_by_logcat = match stc_start_ms {
+                    Some(sms) => existing_freeaura_ms.iter().any(|&lms| (lms - sms).abs() <= 300_000),
+                    None => false,
+                };
+                if !covered_by_logcat {
+                    sessions.push(AppLogSession {
+                        package: crate::repro::FREEAURA_PKG.to_string(),
+                        pid: format!("STC:{}", fname),
+                        start_ts: parsed.start_ts,
+                        end_ts: parsed.end_ts,
+                        duration_str: parsed.duration_str,
+                        line_count: parsed.filtered_lines.len(),
+                        error_count: parsed.error_count,
+                        is_skillveri: true,
+                        lines: parsed.filtered_lines,
+                    });
+                }
+            }
+        }
     }
 
     let total_buffer_lines = all_lines.len();

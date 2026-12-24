@@ -2,6 +2,13 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.5.0] - 2026-12-24
+### Added & Improved
+- **Precision Milestone Bug Repro Timeline**: When a session contains `[QA_STEP]` lines, Bug Repro Steps now shows strictly those milestones (stripping everything up to `[QA_STEP] `) plus crashes, exceptions, and ANRs—ignoring Unity stack trace lines and noisy non-milestone UI/scene logs while preserving existing heuristics for other apps.
+- **Step-to-Step Time Deltas**: Computes and displays elapsed time between consecutive steps (e.g. `+5.2s`, `+1m 05s`) in both the UI modal and Markdown export.
+- **On-Device Persistent Log Fallback & Deduplication**: Reads persistent on-device client log files via ADB when the logcat ring buffer has rolled over (handling midnight rollover, privacy-filtering strictly to `[QA_STEP]`, `[ERROR]`, and `[FATAL]` lines, extracting App Version from the log header into Markdown, and deduplicating identical steps across both sources).
+- **Unit Tests**: Added Rust unit tests covering logcat milestone parsing, persistent client log midnight rollover + privacy filtering + version extraction, dual-source deduplication, and legacy app heuristics (run automatically via `cargo test` in GitHub Actions).
+
 ## [2.4.1] - 2026-12-24
 ### Fixed
 - **Unity Split Application Binary OBB Renaming**: Automatically detects Unity's `<AppName>.main.obb` / `<AppName>.patch.obb` companion files, reads the installed app's exact `versionCode` from Quest (`dumpsys package`), cleans stale `.obb` files in `/sdcard/Android/obb/<package>/`, and renames on push to Android's required `main.<versionCode>.<package>.obb` format so the app always reads the new OBB.

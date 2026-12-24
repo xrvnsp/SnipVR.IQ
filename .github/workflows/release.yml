@@ -65,6 +65,11 @@ jobs:
             Copy-Item "adb_tmp/platform-tools/$f" -Destination "$BinDir/$f" -Force
           }
 
+      - name: Run Rust Unit Tests
+        shell: pwsh
+        working-directory: src-tauri
+        run: cargo test
+
       - name: Build Tauri NSIS Installer & Portable Binary
         shell: pwsh
         working-directory: src-tauri

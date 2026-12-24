@@ -1864,3 +1864,14 @@ html, body {
   border-top: 2.5px solid var(--border-col);
   font-size: 11.5px;
 }
+
+.repro-delta {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--mint);
+  background: var(--surface-alt);
+  border: 1.5px solid var(--outline-col);
+  padding: 1px 5px;
+  white-space: nowrap;
+}

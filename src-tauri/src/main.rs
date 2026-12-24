@@ -2,6 +2,7 @@
 
 mod adb;
 mod analyzer;
+mod repro;
 
 use adb::{AppLogSession, LogScanResponse, QuestAppItem, QuestStatus, QuestVideoItem};
 use analyzer::{AnalysisResult, CompressResult};
@@ -647,164 +648,114 @@ fn cmd_qa_save_trimmed_session(
 }
 
 
-#[derive(Debug, Clone, Serialize)]
-struct ReproStep {
-    step_num: usize,
-    ts: String,
-    category: String,
-    summary: String,
-    is_error: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct ReproReport {
-    package: String,
-    pid: String,
-    window: String,
-    duration_str: String,
-    steps: Vec<ReproStep>,
-    markdown: String,
-}
-
 #[tauri::command]
-fn cmd_qa_extract_repro_steps(
+async fn cmd_qa_extract_repro_steps(
+    app: AppHandle,
     state: State<'_, AppState>,
     session_index: usize,
-) -> Result<ReproReport, String> {
-    let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
-    let s = sessions
-        .get(session_index)
-        .ok_or("Invalid session index. Pull app logs first.")?;
+) -> Result<repro::ReproReport, String> {
+    let (pkg, pid, start_ts, end_ts, duration_str, lines) = {
+        let sessions = state.last_sessions.lock().map_err(|_| "Lock error")?;
+        let s = sessions
+            .get(session_index)
+            .ok_or("Invalid session index. Pull app logs first.")?;
+        (
+            s.package.clone(),
+            s.pid.clone(),
+            s.start_ts.clone(),
+            s.end_ts.clone(),
+            s.duration_str.clone(),
+            s.lines.clone(),
+        )
+    };
 
-    let mut steps: Vec<ReproStep> = Vec::new();
-    let mut last_sig = String::new();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ref_year = Local::now().format("%Y").to_string().parse::<i32>().unwrap_or(2026);
 
-    for ln in &s.lines {
-        let low = ln.to_lowercase();
-        let ts = extract_log_ts(ln);
-        // Extract message portion after tag:
-        let msg = if let Some(pos) = ln.find(": ") {
-            ln[pos + 2..].trim()
-        } else {
-            ln.trim()
-        };
-        if msg.is_empty() {
-            continue;
-        }
-
-        let (cat, is_err): (Option<&str>, bool) = if low.contains("[qa_step]") || low.contains("qa_step") {
-            (Some("QA STEP"), false)
-        } else if low.contains("fatal exception")
-            || low.contains("fatal signal")
-            || low.contains("anr in ")
-            || low.contains("nullreferenceexception")
-            || low.contains("exception:")
-            || low.contains("unhandled")
-            || low.contains("crash")
-            || low.contains("outofmemory")
-        {
-            (Some("CRASH / ERROR"), true)
-        } else if low.contains("start u0")
-            || low.contains("displayed ")
-            || low.contains("onapplicationpause")
-            || low.contains("onapplicationfocus")
-            || low.contains("activityresumed")
-        {
-            (Some("APP LIFECYCLE"), false)
-        } else if low.contains("scenemanager")
-            || low.contains("loadscene")
-            || low.contains("loading scene")
-            || low.contains("loaded scene")
-            || low.contains("unloadtime:")
-            || low.contains("loadlevel")
-        {
-            (Some("SCENE"), false)
-        } else if low.contains("onclick")
-            || low.contains("button")
-            || low.contains("clicked")
-            || low.contains("pressed")
-            || low.contains("selected")
-            || low.contains("opened ")
-            || low.contains("screen")
-            || low.contains("panel")
-            || low.contains("dialog")
-            || low.contains("menu")
-        {
-            (Some("UI ACTION"), false)
-        } else if low.contains("http")
-            || low.contains("api/")
-            || low.contains("login")
-            || low.contains("auth")
-            || low.contains("license")
-            || low.contains("token")
-            || low.contains("timeout")
-            || low.contains("socket")
-            || low.contains("network")
-        {
-            (Some("NETWORK / AUTH"), low.contains("fail") || low.contains("error") || low.contains("timeout"))
-        } else if low.contains("thermal")
-            || low.contains("lowmemory")
-            || low.contains("guardian")
-            || low.contains("boundary")
-            || low.contains("tracking lost")
-            || low.contains("permission")
-        {
-            (Some("HEADSET / OS"), low.contains("thermal") || low.contains("lowmemory"))
-        } else {
-            let parts: Vec<&str> = ln.split_whitespace().collect();
-            let level = parts.get(4).copied().unwrap_or("");
-            if level == "E" || level == "F" {
-                (Some("ERROR"), true)
-            } else {
-                (None, false)
-            }
-        };
-
-        if let Some(category) = cat {
-            let short_msg: String = msg.chars().take(160).collect();
-            let sig = format!("{}|{}", category, short_msg);
-            if sig == last_sig {
-                continue;
-            }
-            last_sig = sig;
-            steps.push(ReproStep {
-                step_num: steps.len() + 1,
-                ts: if ts.is_empty() { s.start_ts.clone() } else { ts },
-                category: category.to_string(),
-                summary: short_msg,
-                is_error: is_err,
-            });
-            if steps.len() >= 250 {
-                break;
+        // Case A: Session came directly from an STCLogs file (logcat buffer already rolled over)
+        if let Some(stc_fname) = pid.strip_prefix("STC:") {
+            if let Ok(content) = adb::read_freeaura_stc_log(&app, stc_fname) {
+                let parsed = repro::parse_stc_log_content(stc_fname, &content, ref_year);
+                return Ok(repro::build_repro_report(
+                    &pkg,
+                    stc_fname,
+                    &parsed.start_ts,
+                    &parsed.end_ts,
+                    &parsed.duration_str,
+                    parsed.app_version,
+                    &format!("STCLogs ({})", stc_fname),
+                    parsed.events,
+                ));
             }
         }
-    }
 
-    let window = format!("{} -> {}", s.start_ts, s.end_ts);
-    let mut md = format!(
-        "### Bug Repro Timeline — `{}` (PID {})\n- **Session:** {} ({})\n- **Extracted Events:** {}\n\n",
-        s.package, s.pid, window, s.duration_str, steps.len()
-    );
-    if steps.is_empty() {
-        md.push_str("_No high-signal lifecycle, scene, UI, or error steps found in this session's logs. Tip: add `Debug.Log(\"[QA_STEP] ...\")` in Unity for exact button/screen trails._\n");
-    } else {
-        for st in &steps {
-            let prefix = if st.is_error { "⚠ " } else { "" };
-            md.push_str(&format!(
-                "{}. `[{}]` **{}** — {}{}\n",
-                st.step_num, st.ts, st.category, prefix, st.summary
-            ));
+        // Case B: Parse logcat session lines (milestone mode if [QA_STEP] present, legacy heuristics otherwise)
+        let force_milestone = pkg == repro::FREEAURA_PKG;
+        let (mut events, _) = repro::parse_logcat_events(&lines, ref_year, force_milestone);
+        let mut app_version: Option<String> = None;
+        let mut source = "logcat".to_string();
+
+        // For com.skillveri.FreeAura, also check matching STCLogs file on headset for App Version + any rolled-over milestones
+        if pkg == repro::FREEAURA_PKG {
+            let stc_files = adb::list_freeaura_stc_logs(&app);
+            let sess_date_mmdd = start_ts.get(0..5).unwrap_or("");
+            let sess_start_ms = repro::parse_logcat_ts(&format!("{}.000", start_ts), ref_year)
+                .or_else(|| repro::parse_logcat_ts(&start_ts, ref_year))
+                .map(|x| x.1);
+
+            let mut best_stc: Option<(i64, repro::StcParsedFile)> = None;
+            for fname in stc_files.into_iter().take(6) {
+                if !sess_date_mmdd.is_empty() {
+                    if let Some(fdate) = repro::parse_stc_filename_date(&fname) {
+                        let f_mmdd = fdate.format("%m-%d").to_string();
+                        let prev_mmdd = fdate.pred_opt().map(|d| d.format("%m-%d").to_string()).unwrap_or_default();
+                        let next_mmdd = fdate.succ_opt().map(|d| d.format("%m-%d").to_string()).unwrap_or_default();
+                        if f_mmdd != sess_date_mmdd && prev_mmdd != sess_date_mmdd && next_mmdd != sess_date_mmdd {
+                            continue;
+                        }
+                    }
+                }
+                if let Ok(content) = adb::read_freeaura_stc_log(&app, &fname) {
+                    let parsed = repro::parse_stc_log_content(&fname, &content, ref_year);
+                    let diff = match (sess_start_ms, repro::parse_logcat_ts(&parsed.start_ts, ref_year).map(|x| x.1)) {
+                        (Some(a), Some(b)) => (a - b).abs(),
+                        _ => i64::MAX / 2,
+                    };
+                    if best_stc.as_ref().map(|(d, _)| diff < *d).unwrap_or(true) {
+                        best_stc = Some((diff, parsed));
+                    }
+                }
+            }
+
+            if let Some((diff, parsed)) = best_stc {
+                // Only merge if the STC file is reasonably close to this session (within 4 hours) or if logcat had 0 steps
+                if diff <= 4 * 3_600_000 || events.is_empty() {
+                    app_version = parsed.app_version;
+                    if !parsed.events.is_empty() {
+                        source = if events.is_empty() {
+                            format!("STCLogs ({})", parsed.file_name)
+                        } else {
+                            format!("logcat + STCLogs ({})", parsed.file_name)
+                        };
+                        events.extend(parsed.events);
+                    }
+                }
+            }
         }
-    }
 
-    Ok(ReproReport {
-        package: s.package.clone(),
-        pid: s.pid.clone(),
-        window,
-        duration_str: s.duration_str.clone(),
-        steps,
-        markdown: md,
+        Ok(repro::build_repro_report(
+            &pkg,
+            &pid,
+            &start_ts,
+            &end_ts,
+            &duration_str,
+            app_version,
+            &source,
+            events,
+        ))
     })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
