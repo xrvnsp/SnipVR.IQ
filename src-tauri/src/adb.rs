@@ -803,24 +803,37 @@ pub fn install_packages_to_quest(app: &AppHandle, input_paths: &[String]) -> Res
         }
     }
 
-    // 2. If user only selected/dropped an .apk, auto-detect matching companion .obb files in the same folder
+    // 2. If user only selected/dropped an .apk, auto-detect companion .obb files in the same folder
+    //    Supports both Android-named (main.<ver>.<pkg>.obb) AND Unity Split Application Binary (<AppName>.main.obb / <AppName>.patch.obb)
     if !apks.is_empty() && obbs.is_empty() {
-        if let Some(ref pkg) = last_installed_pkg {
-            for apk in &apks {
-                if let Some(parent) = apk.parent() {
-                    if let Ok(entries) = fs::read_dir(parent) {
-                        for entry in entries.flatten() {
-                            let fp = entry.path();
-                            if fp.is_file()
-                                && fp.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("obb")).unwrap_or(false)
-                            {
-                                if extract_obb_package(&fp).as_deref() == Some(pkg.as_str()) {
-                                    obbs.push(fp);
-                                }
+        for apk in &apks {
+            let apk_stem = apk
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if let Some(parent) = apk.parent() {
+                if let Ok(entries) = fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        let fp = entry.path();
+                        if fp.is_file()
+                            && fp.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("obb")).unwrap_or(false)
+                        {
+                            let obb_low = fp.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                            let pkg_match = last_installed_pkg
+                                .as_deref()
+                                .map(|pkg| extract_obb_package(&fp).as_deref() == Some(pkg))
+                                .unwrap_or(false);
+                            let unity_match = !apk_stem.is_empty()
+                                && (obb_low == format!("{}.main.obb", apk_stem)
+                                    || obb_low == format!("{}.patch.obb", apk_stem)
+                                    || obb_low == format!("{}.obb", apk_stem));
+                            if pkg_match || unity_match {
+                                obbs.push(fp);
                             }
                         }
                     }
-                    // Also check <parent>/<pkg>/*.obb (common Unity/SideQuest folder layout)
+                }
+                if let Some(ref pkg) = last_installed_pkg {
                     let pkg_sub = parent.join(pkg);
                     if pkg_sub.is_dir() {
                         if let Ok(entries) = fs::read_dir(&pkg_sub) {
@@ -836,13 +849,25 @@ pub fn install_packages_to_quest(app: &AppHandle, input_paths: &[String]) -> Res
                     }
                 }
             }
-            obbs.sort();
-            obbs.dedup();
         }
+        obbs.sort();
+        obbs.dedup();
     }
 
-    // 3. Push all OBB expansion files into /sdcard/Android/obb/<package>/
+    // Helper: read installed package's exact Android versionCode from Quest so Unity *.main.obb gets renamed to main.<versionCode>.<pkg>.obb
+    let get_pkg_version_code = |pkg: &str| -> String {
+        let dump = run_adb(app, &["-s", &dev_id, "shell", "dumpsys", "package", pkg]).unwrap_or_default();
+        let re_vc = Regex::new(r"versionCode=(\d+)").unwrap();
+        re_vc
+            .captures(&dump)
+            .map(|c| c[1].to_string())
+            .unwrap_or_else(|| "1".to_string())
+    };
+    let re_std_obb = Regex::new(r"^(?:main|patch)\.\d+\.[A-Za-z0-9_\.]+\.obb$").unwrap();
+
+    // 3. Push all OBB expansion files into /sdcard/Android/obb/<package>/ using Android's required filename
     let mut pushed_obb_pkg: Option<String> = None;
+    let mut cleaned_obb_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for obb in &obbs {
         let obb_str = obb.to_string_lossy().to_string();
         let fname = obb
@@ -853,16 +878,39 @@ pub fn install_packages_to_quest(app: &AppHandle, input_paths: &[String]) -> Res
             .or_else(|| last_installed_pkg.clone())
             .ok_or_else(|| {
                 format!(
-                    "Could not detect package name for {}. Name it as main.<ver>.<package>.obb or drop it together with the .apk.",
+                    "Could not detect package name for {}. Drop it together with its .apk (or name it main.<ver>.<package>.obb).",
                     fname
                 )
             })?;
+
+        let remote_name = if re_std_obb.is_match(&fname) {
+            fname.clone()
+        } else {
+            // Unity Split Application Binary outputs "<AppName>.main.obb" / "<AppName>.patch.obb".
+            // Android ONLY reads it if named "main.<versionCode>.<package>.obb" (or "patch.<versionCode>.<package>.obb").
+            let kind = if fname.to_lowercase().ends_with(".patch.obb") {
+                "patch"
+            } else {
+                "main"
+            };
+            let ver_code = get_pkg_version_code(&pkg);
+            format!("{}.{}.{}.obb", kind, ver_code, pkg)
+        };
+
         let remote_dir = format!("/sdcard/Android/obb/{}", pkg);
-        let remote_file = format!("{}/{}", remote_dir, fname);
+        let remote_file = format!("{}/{}", remote_dir, remote_name);
         let _ = run_adb(app, &["-s", &dev_id, "shell", "mkdir", "-p", &remote_dir])?;
+        // Remove stale OBBs once per package before pushing fresh main/patch OBB(s)
+        if cleaned_obb_dirs.insert(remote_dir.clone()) {
+            let _ = run_adb(app, &["-s", &dev_id, "shell", &format!("rm -f {}/*.obb", remote_dir)]);
+        }
         run_adb(app, &["-s", &dev_id, "push", &obb_str, &remote_file])?;
         pushed_obb_pkg = Some(pkg.clone());
-        summary.push(format!("✓ OBB pushed: {} -> {}", fname, remote_dir));
+        if remote_name != fname {
+            summary.push(format!("✓ OBB pushed & renamed: {} -> {}/{}", fname, remote_dir, remote_name));
+        } else {
+            summary.push(format!("✓ OBB pushed: {} -> {}", fname, remote_dir));
+        }
     }
 
     // 4. Auto-launch the installed app AFTER all OBB files are in place

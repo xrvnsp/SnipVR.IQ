@@ -2,6 +2,10 @@
 
 All notable changes to **SnipVR.IQ** are documented in this file.
 
+## [2.4.1] - 2026-12-24
+### Fixed
+- **Unity Split Application Binary OBB Renaming**: Automatically detects Unity's `<AppName>.main.obb` / `<AppName>.patch.obb` companion files, reads the installed app's exact `versionCode` from Quest (`dumpsys package`), cleans stale `.obb` files in `/sdcard/Android/obb/<package>/`, and renames on push to Android's required `main.<versionCode>.<package>.obb` format so the app always reads the new OBB.
+
 ## [2.4.0] - 2026-12-23
 ### Added
 - **Full APK + OBB Sideloading**: Drag & drop `.apk`, `.obb`, both together, or a full build folder into the Dev tab (or click **Browse APK / OBB** / **Install Build Folder**). Automatically installs `.apk` (`adb install -r -d`), auto-detects matching companion `.obb` files, creates `/sdcard/Android/obb/<package>/`, pushes all `.obb` files, and auto-launches the app only after OBB transfer finishes.
