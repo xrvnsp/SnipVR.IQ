@@ -13,7 +13,7 @@
       <div class="brand-left">
         <img src="app_icon.png" alt="SnipVR.IQ" class="brand-icon" />
         <div>
-          <div class="brand-title">SnipVR.IQ <span id="app-version-badge" class="badge-rust">RUST · v2.5.2</span></div>
+          <div class="brand-title">SnipVR.IQ <span id="app-version-badge" class="badge-rust">RUST · v2.5.3</span></div>
           <div class="brand-tagline">
             Built for developers <span class="heart">♥</span> who magically become "video editors" every Friday at 5 PM because the client asked for a quick demo.
           </div>
@@ -21,10 +21,10 @@
       </div>
       <div class="brand-right">
         <div class="theme-row">
-          <button id="btn-user-profile" class="btn btn-xs btn-yellow profile-pill hidden" title="Click to change your Name or Role (QA / DEV)"></button>
-          <button id="btn-update-pill" class="btn btn-xs btn-mint hidden" title="New SnipVR.IQ release available on GitHub">⬆ Update</button>
-          <button id="btn-check-updates" class="btn btn-xs btn-white" title="Check GitHub for SnipVR.IQ updates">↻</button>
-          <select id="theme-select" class="theme-select" title="Switch Theme">
+          <button type="button" id="btn-user-profile" class="btn btn-xs btn-yellow profile-pill hidden" title="Click to change your Name or Role (QA / DEV)"></button>
+          <button type="button" id="btn-update-pill" class="btn btn-xs btn-mint hidden" title="New SnipVR.IQ release available on GitHub">⬆ Update</button>
+          <button type="button" id="btn-check-updates" class="btn btn-xs btn-white" title="Check GitHub for SnipVR.IQ updates" aria-label="Check for SnipVR.IQ updates">↻</button>
+          <select id="theme-select" class="theme-select" title="Switch Theme" aria-label="Switch color theme">
             <option value="synth-dark">Dark: Synthwave Brutal</option>
             <option value="catppuccin-mocha">Dark: 1. Catppuccin Mocha</option>
             <option value="nord-frost">Dark: 2. Nord Frost</option>
@@ -45,13 +45,13 @@
     <!-- Clean 3-Tab Bar + Compact Quest Live Pill -->
     <nav class="tab-bar">
       <div class="tab-links">
-        <button class="tab-btn active" data-tab="trim">TRIM &amp; EXPORT</button>
-        <button class="tab-btn" data-tab="qa">QA</button>
-        <button class="tab-btn" data-tab="dev">DEV</button>
+        <button type="button" class="tab-btn active" data-tab="trim">TRIM &amp; EXPORT</button>
+        <button type="button" class="tab-btn" data-tab="qa">QA</button>
+        <button type="button" class="tab-btn" data-tab="dev">DEV</button>
       </div>
       <div class="quest-pill-wrap">
         <span id="quest-status-text" class="quest-status">○ Quest Offline</span>
-        <button id="btn-refresh-quest" class="btn btn-xs btn-white" title="Refresh Quest Status">↻</button>
+        <button type="button" id="btn-refresh-quest" class="btn btn-xs btn-white" title="Refresh Quest Status" aria-label="Refresh Meta Quest status">↻</button>
       </div>
     </nav>
 
@@ -70,15 +70,15 @@
     <main id="tab-trim" class="tab-pane active">
       <div class="toolbar">
         <div class="btn-group">
-          <button id="btn-add-files" class="btn btn-yellow">+ Add Video</button>
-          <button id="btn-add-folder" class="btn btn-white">+ Folder</button>
-          <button id="btn-browse-quest" class="btn btn-lilac">Browse Quest Videos</button>
-          <button id="btn-pull-latest" class="btn btn-white" disabled>Pull Latest Video</button>
-          <button id="btn-copy-shot" class="btn btn-cyan" disabled>Copy Latest Screenshot</button>
-          <button id="btn-direct-save" class="btn btn-orange" disabled>Pull &#8594; Analyse &#8594; Export</button>
-          <button id="btn-clear" class="btn btn-white">Clear</button>
+          <button type="button" id="btn-add-files" class="btn btn-yellow">+ Add Video</button>
+          <button type="button" id="btn-add-folder" class="btn btn-white">+ Folder</button>
+          <button type="button" id="btn-browse-quest" class="btn btn-lilac">Browse Quest Videos</button>
+          <button type="button" id="btn-pull-latest" class="btn btn-white" disabled>Pull Latest Video</button>
+          <button type="button" id="btn-copy-shot" class="btn btn-cyan" disabled>Copy Latest Screenshot</button>
+          <button type="button" id="btn-direct-save" class="btn btn-orange" disabled>Pull &#8594; Analyse &#8594; Export</button>
+          <button type="button" id="btn-clear" class="btn btn-white">Clear</button>
         </div>
-        <button id="btn-export-all" class="btn btn-mint">EXPORT ALL</button>
+        <button type="button" id="btn-export-all" class="btn btn-mint">EXPORT ALL</button>
       </div>
 
       <!-- Compact Export Destination Bar -->
@@ -86,10 +86,10 @@
         <div class="subbar-left">
           <span class="label-muted">EXPORT:</span>
           <span id="export-dir-label" class="path-text">...</span>
-          <button id="btn-change-dir" class="btn btn-xs btn-white">Change</button>
-          <button id="btn-open-dir" class="btn btn-xs btn-white">Open</button>
+          <button type="button" id="btn-change-dir" class="btn btn-xs btn-white">Change</button>
+          <button type="button" id="btn-open-dir" class="btn btn-xs btn-white">Open</button>
         </div>
-        <button id="btn-export-selected" class="btn btn-xs btn-cyan">Export Selected As...</button>
+        <button type="button" id="btn-export-selected" class="btn btn-xs btn-cyan">Export Selected As...</button>
       </div>
 
       <!-- Split Workspace: Table + Cut Preview -->
@@ -145,9 +145,9 @@
           </div>
 
           <div class="manual-override">
-            <label>START (s)<input id="inp-start" type="number" step="0.1" min="0" /></label>
-            <label>END (s)<input id="inp-end" type="number" step="0.1" min="0" /></label>
-            <button id="btn-apply-override" class="btn btn-xs btn-yellow">SET</button>
+            <label>START (s)<input id="inp-start" type="number" aria-label="Trim start time in seconds" step="0.1" min="0" /></label>
+            <label>END (s)<input id="inp-end" type="number" aria-label="Trim end time in seconds" step="0.1" min="0" /></label>
+            <button type="button" id="btn-apply-override" class="btn btn-xs btn-yellow">SET</button>
           </div>
         </aside>
       </div>
@@ -159,15 +159,15 @@
     <main id="tab-qa" class="tab-pane">
       <div class="toolbar">
         <div class="btn-group">
-          <button id="btn-qa-shots" class="btn btn-cyan">Pull Today's Screenshots</button>
-          <button id="btn-qa-vids" class="btn btn-lilac">Pull Today's Videos</button>
-          <button id="btn-qa-logs" class="btn btn-mint">Pull Last App Run Logs</button>
-          <button id="btn-qa-live-log" class="btn btn-orange">● Start Live Debug Log</button>
-          <button id="btn-qa-compress" class="btn btn-yellow">Compress Video (&lt;49 MB)</button>
+          <button type="button" id="btn-qa-shots" class="btn btn-cyan">Pull Today's Screenshots</button>
+          <button type="button" id="btn-qa-vids" class="btn btn-lilac">Pull Today's Videos</button>
+          <button type="button" id="btn-qa-logs" class="btn btn-mint">Pull Last App Run Logs</button>
+          <button type="button" id="btn-qa-live-log" class="btn btn-orange">● Start Live Debug Log</button>
+          <button type="button" id="btn-qa-compress" class="btn btn-yellow">Compress Video (&lt;49 MB)</button>
         </div>
         <div class="btn-group">
           <div id="qa-status-label" class="qa-greeting">Hi Sharmila, QA Tools ready</div>
-          <button id="btn-qa-open" class="btn btn-white">Open QA Folder</button>
+          <button type="button" id="btn-qa-open" class="btn btn-white">Open QA Folder</button>
         </div>
       </div>
 
@@ -184,14 +184,14 @@
           </label>
           <label class="qa-date-wrap">
             <span class="qa-date-lbl">DATE:</span>
-            <select id="qa-date-filter" class="qa-date-select" title="Filter QA app logs by date">
+            <select id="qa-date-filter" class="qa-date-select" title="Filter QA app logs by date" aria-label="Filter QA app logs by date">
               <option value="ALL">All Dates</option>
             </select>
           </label>
-          <button id="btn-qa-save-sess" class="btn btn-xs btn-yellow">Save Selected Session Log</button>
-          <button id="btn-qa-trim-logs" class="btn btn-xs btn-cyan">Trim App Logs</button>
-          <button id="btn-qa-repro" class="btn btn-xs btn-lilac">Bug Repro Steps</button>
-          <button id="btn-qa-save-full" class="btn btn-xs btn-white">Save Full Device Log</button>
+          <button type="button" id="btn-qa-save-sess" class="btn btn-xs btn-yellow">Save Selected Session Log</button>
+          <button type="button" id="btn-qa-trim-logs" class="btn btn-xs btn-cyan">Trim App Logs</button>
+          <button type="button" id="btn-qa-repro" class="btn btn-xs btn-lilac">Bug Repro Steps</button>
+          <button type="button" id="btn-qa-save-full" class="btn btn-xs btn-white">Save Full Device Log</button>
         </div>
         <span id="qa-selected-pill" class="qa-selected-pill empty">No app log selected</span>
       </div>
@@ -233,21 +233,21 @@
           <div class="dev-card-title">WIRELESS ADB (WI-FI)</div>
           <p class="dev-card-desc">Connect Quest via USB once, enable Wireless ADB, then unplug the cable to trim, pull logs, and sideload APKs over Wi-Fi.</p>
           <div class="btn-group">
-            <button id="btn-dev-wifi-on" class="btn btn-mint">Enable Wireless ADB</button>
-            <button id="btn-dev-wifi-off" class="btn btn-white">Disconnect Wi-Fi</button>
+            <button type="button" id="btn-dev-wifi-on" class="btn btn-mint">Enable Wireless ADB</button>
+            <button type="button" id="btn-dev-wifi-off" class="btn btn-white">Disconnect Wi-Fi</button>
           </div>
         </div>
 
         <!-- APK + OBB Sideloader Card with Dedicated Drag & Drop Zone -->
         <div class="dev-card">
           <div class="dev-card-title">APK + OBB SIDELOADER (DRAG &amp; DROP)</div>
-          <div id="dev-apk-drop-zone" class="apk-drop-zone" title="Drop .apk, .obb, or a build folder here (or click to browse)">
+          <div id="dev-apk-drop-zone" class="apk-drop-zone" role="button" tabindex="0" aria-label="Drop APK, OBB, or build folder here, or press Enter to browse" title="Drop .apk, .obb, or a build folder here (or click to browse)">
             <div class="apk-drop-title">⬇ DROP <code>.apk</code> / <code>.obb</code> OR BUILD FOLDER HERE</div>
             <div class="apk-drop-sub">Installs <code>.apk</code>, pushes <code>.obb</code> to <code>/sdcard/Android/obb/&lt;pkg&gt;/</code> &amp; auto-launches</div>
           </div>
           <div class="btn-group">
-            <button id="btn-dev-apk" class="btn btn-orange">Browse APK / OBB</button>
-            <button id="btn-dev-build-folder" class="btn btn-yellow">Install Build Folder</button>
+            <button type="button" id="btn-dev-apk" class="btn btn-orange">Browse APK / OBB</button>
+            <button type="button" id="btn-dev-build-folder" class="btn btn-yellow">Install Build Folder</button>
           </div>
         </div>
       </div>
@@ -261,7 +261,7 @@
               <input type="checkbox" id="chk-dev-all-apps" /> Show all 3rd-party apps (default: *.skillveri.*)
             </label>
           </div>
-          <button id="btn-dev-refresh-apps" class="btn btn-xs btn-yellow">Refresh Installed Apps</button>
+          <button type="button" id="btn-dev-refresh-apps" class="btn btn-xs btn-yellow">Refresh Installed Apps</button>
         </div>
 
         <div class="table-wrap dev-table-wrap">
@@ -291,26 +291,26 @@
   </div>
 
   <!-- Enlarged Frame Lightbox Modal -->
-  <div id="lightbox" class="modal hidden">
+  <div id="lightbox" class="modal hidden" role="dialog" aria-modal="true" aria-label="Image preview">
     <div class="modal-backdrop"></div>
     <div class="lightbox-card">
       <div class="lightbox-title" id="lightbox-title">FRAME PREVIEW</div>
       <img id="lightbox-img" alt="Enlarged preview" />
-      <button id="lightbox-close" class="btn btn-xs btn-yellow">CLOSE</button>
+      <button type="button" id="lightbox-close" class="btn btn-xs btn-yellow">CLOSE</button>
     </div>
   </div>
 
   <!-- Quest VideoShots Picker Modal -->
-  <div id="quest-modal" class="modal hidden">
+  <div id="quest-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Quest videos">
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <h3>QUEST OCULUS &gt; VIDEOSHOTS <span class="muted">(browse only — temp cache)</span></h3>
       <div id="quest-video-list" class="quest-list"></div>
       <div class="modal-actions">
-        <button id="btn-qm-latest" class="btn btn-lilac">Load Latest Only</button>
+        <button type="button" id="btn-qm-latest" class="btn btn-lilac">Load Latest Only</button>
         <div class="btn-group">
-          <button id="btn-qm-cancel" class="btn btn-white">Cancel</button>
-          <button id="btn-qm-load" class="btn btn-mint">Load Selected</button>
+          <button type="button" id="btn-qm-cancel" class="btn btn-white">Cancel</button>
+          <button type="button" id="btn-qm-load" class="btn btn-mint">Load Selected</button>
         </div>
       </div>
     </div>
@@ -318,7 +318,7 @@
 
 
   <!-- Dual-Slider App Log Trimmer Modal -->
-  <div id="log-trim-modal" class="modal hidden">
+  <div id="log-trim-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Trim session log">
     <div class="modal-backdrop"></div>
     <div class="modal-card log-trim-card">
       <h3>TRIM APP LOGS <span id="lt-pkg-badge" class="muted"></span></h3>
@@ -358,8 +358,8 @@
       <div class="modal-actions">
         <span class="muted">Saves directly into QA/YYYY-MM-DD/Logs</span>
         <div class="btn-group">
-          <button id="btn-lt-cancel" class="btn btn-white">Cancel</button>
-          <button id="btn-lt-save" class="btn btn-mint">Save Trimmed Log (QA)</button>
+          <button type="button" id="btn-lt-cancel" class="btn btn-white">Cancel</button>
+          <button type="button" id="btn-lt-save" class="btn btn-mint">Save Trimmed Log (QA)</button>
         </div>
       </div>
     </div>
@@ -367,7 +367,7 @@
 
 
   <!-- Bug Repro Steps Timeline Modal -->
-  <div id="repro-modal" class="modal hidden">
+  <div id="repro-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Bug repro steps">
     <div class="modal-backdrop"></div>
     <div class="modal-card repro-card">
       <h3>BUG REPRO TIMELINE <span id="repro-pkg-badge" class="muted"></span></h3>
@@ -376,9 +376,9 @@
       <div class="modal-actions">
         <span class="muted">Tip: Log <code>[QA_STEP]</code> in Unity for exact button/screen trails</span>
         <div class="btn-group">
-          <button id="btn-repro-copy" class="btn btn-cyan">Copy for Ticket</button>
-          <button id="btn-repro-save" class="btn btn-mint">Save to QA</button>
-          <button id="btn-repro-close" class="btn btn-white">Close</button>
+          <button type="button" id="btn-repro-copy" class="btn btn-cyan">Copy for Ticket</button>
+          <button type="button" id="btn-repro-save" class="btn btn-mint">Save to QA</button>
+          <button type="button" id="btn-repro-close" class="btn btn-white">Close</button>
         </div>
       </div>
     </div>
@@ -401,7 +401,7 @@
       <div class="ob-body">
         <label class="ob-field">
           <span class="ob-label">YOUR NAME</span>
-          <input id="ob-name-input" type="text" class="ob-input" placeholder="e.g. Sharmila, SP..." maxlength="32" autocomplete="off" />
+          <input id="ob-name-input" type="text" aria-label="Your name or initials" class="ob-input" placeholder="e.g. Sharmila, SP..." maxlength="32" autocomplete="off" />
         </label>
 
         <div class="ob-field">

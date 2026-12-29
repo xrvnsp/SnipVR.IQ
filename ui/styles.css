@@ -244,7 +244,7 @@ html, body {
 }
 
 .badge-rust {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 900;
   padding: 2px 8px;
   background: var(--yellow);
@@ -289,11 +289,10 @@ html, body {
   font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
-  outline: none;
 }
 
 .pill-ready {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 900;
   background: var(--mint);
   color: #111111;
@@ -632,7 +631,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 900;
   color: var(--muted);
   flex: 1;
@@ -774,7 +773,7 @@ html, body {
 .quest-item:hover { background: var(--row-hover); }
 .quest-item .tag-latest {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 900;
   background: var(--lilac);
   color: #111111;
@@ -920,9 +919,9 @@ html, body {
 
 [data-theme="solarized-sand"] {
   --bg: #FDF6E3; --surface: #EEE8D5; --surface-alt: #E4DDC8;
-  --header-bg: #EEE8D5; --header-ink: #073642; --header-sub: #586E75;
+  --header-bg: #EEE8D5; --header-ink: #073642; --header-sub: #44585E;
   --quest-bg: #E6E0CE; --apk-bg: #F5E6CC;
-  --ink: #073642; --muted: #586E75;
+  --ink: #073642; --muted: #44585E;
   --border-col: #073642; --outline-col: #073642; --shadow-col: #073642;
   --btn-ink: #073642; --btn-white-bg: #FDF6E3; --btn-white-ink: #073642;
   --yellow: #E5B526; --mint: #859900; --cyan: #2AA198; --lilac: #6C71C4; --orange: #CB4B16; --coral: #DC322F;
@@ -1150,7 +1149,7 @@ html, body {
 .tag-latest-installed {
   display: inline-block;
   margin-left: 8px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   background: var(--yellow);
   color: #111111;
@@ -1246,7 +1245,7 @@ html, body {
 }
 
 .lt-stat-lbl {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   color: var(--muted);
   letter-spacing: 0.4px;
@@ -1456,7 +1455,7 @@ html, body {
 }
 
 .repro-cat {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   padding: 1px 6px;
   background: var(--surface-alt);
@@ -1537,7 +1536,7 @@ html, body {
 }
 
 .neo-dialog-badge {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 900;
   letter-spacing: 0.6px;
   padding: 2px 7px;
@@ -1659,7 +1658,7 @@ html, body {
 
 .qa-sel-badge {
   display: inline-block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   letter-spacing: 0.4px;
   padding: 2px 7px;
@@ -1832,7 +1831,7 @@ html, body {
 }
 
 .ob-role-check {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   padding: 2px 7px;
   border: 2px solid var(--outline-col);
@@ -1871,7 +1870,7 @@ html, body {
 
 .repro-delta {
   font-family: Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--mint);
   background: var(--surface-alt);
@@ -1928,4 +1927,50 @@ html, body {
   font-size: 13px;
   font-weight: 700;
   color: var(--muted);
+}
+
+/* ============================================================
+   Accessibility, Keyboard Focus, Zoom Safety & Reduced Motion
+   ============================================================ */
+:is(button, a, input, select, textarea, [role="button"], [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+
+.tab-pane {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+@media (max-width: 1040px), (max-height: 700px) {
+  .app-shell {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .dev-grid-top {
+    grid-template-columns: 1fr;
+  }
+
+  .app-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .subbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,9 +1,18 @@
-const APP_VERSION = "2.5.2";
+const APP_VERSION = "2.5.3";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { open, save } = window.__TAURI__.dialog;
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 // ============================================================
 // Neo-Brutalist Themed Popup Dialog (Replaces Windows MessageBox)
@@ -98,7 +107,7 @@ function _showNeoDialog({ text, title = "SnipVR.IQ", kind = "info", isConfirm = 
           try {
             await navigator.clipboard.writeText(payload);
             copied = true;
-          } catch (_) {}
+          } catch (err) { console.warn("Non-fatal error:", err); }
         }
         if (copyBtn) {
           copyBtn.textContent = copied ? "✓ Copied!" : "Copy Failed";
@@ -257,7 +266,7 @@ async function clearQaLogsMemory() {
     if (con) con.textContent = getRoleGreetingLine("qa") + ".";
     try {
       await invoke("cmd_qa_clear_cache");
-    } catch (_) {}
+    } catch (err) { console.warn("Non-fatal error:", err); }
   }
 }
 
@@ -965,7 +974,7 @@ function renderQaSessions() {
   });
 
   if (!visible.length) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="8">No app sessions for selected date (${state.qaDateFilter}). Switch Date filter to <strong>All Dates</strong>.</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="8">No app sessions for selected date (${escapeHtml(state.qaDateFilter)}). Switch Date filter to <strong>All Dates</strong>.</td></tr>`;
     state.selectedSessionIdx = null;
     updateQaSelectedPill();
     return;
@@ -1329,7 +1338,7 @@ async function pollLiveLogStatus() {
         liveLogTimer = null;
       }
     }
-  } catch (_) {}
+  } catch (err) { console.warn("Non-fatal error:", err); }
 }
 
 document.getElementById("btn-qa-live-log").addEventListener("click", async () => {
@@ -1536,7 +1545,16 @@ async function pickAndInstallBuildFolder() {
 }
 
 document.getElementById("btn-dev-apk").addEventListener("click", pickAndInstallApkOrObb);
-document.getElementById("dev-apk-drop-zone").addEventListener("click", pickAndInstallApkOrObb);
+const _apkDropZoneEl = document.getElementById("dev-apk-drop-zone");
+if (_apkDropZoneEl) {
+  _apkDropZoneEl.addEventListener("click", pickAndInstallApkOrObb);
+  _apkDropZoneEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      pickAndInstallApkOrObb();
+    }
+  });
+}
 document.getElementById("btn-dev-build-folder")?.addEventListener("click", pickAndInstallBuildFolder);
 
 // ------------------------------------------------------------
@@ -1597,7 +1615,7 @@ async function handleDroppedPaths(paths) {
   if (rest.length) {
     try {
       hasFolderInstallables = await invoke("cmd_paths_have_installables", { paths: rest });
-    } catch (_) {}
+    } catch (err) { console.warn("Non-fatal error:", err); }
   }
 
   if (directInstallables.length || hasFolderInstallables) {
@@ -1674,7 +1692,7 @@ async function init() {
 
   try {
     await refreshQuestStatus();
-  } catch (_) {}
+  } catch (err) { console.warn("Non-fatal error:", err); }
   setInterval(refreshQuestStatus, 8000);
 }
 
@@ -1767,7 +1785,7 @@ function loadUserProfile() {
       const role = parsed.role === "dev" ? "dev" : "qa";
       return { name: parsed.name.trim(), role };
     }
-  } catch (_) {}
+  } catch (err) { console.warn("Non-fatal error:", err); }
   return null;
 }
 
@@ -1912,7 +1930,7 @@ async function fetchLatestReleaseJson() {
     if (raw && raw.trim().startsWith("{")) {
       return JSON.parse(raw);
     }
-  } catch (_) {}
+  } catch (err) { console.warn("Non-fatal error:", err); }
   const resp = await fetch(GITHUB_RELEASES_API, {
     headers: { Accept: "application/vnd.github+json" },
     cache: "no-store",

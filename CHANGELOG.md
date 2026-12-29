@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.5.3
+- **UI/UX & Accessibility Polish (unslop-anything audit fixes)**:
+  - Added visible `:focus-visible` keyboard rings across all interactive elements and removed `outline: none`.
+  - Added responsive `@media` overflow/scrolling rules for smaller windows and 125%–200% Windows display scaling, plus `prefers-reduced-motion` support.
+  - Added `type="button"`, `aria-label`, and `role="dialog"` attributes across buttons, selects, inputs, and modals, and made the Dev APK/OBB drop zone keyboard-operable (`Enter`/`Space`).
+  - Raised sub-11px text to an 11px minimum and fixed `solarized-sand` muted text contrast to pass WCAG AA (5.9:1).
+  - Replaced silent empty `catch` blocks with logged warnings and added `escapeHtml()` helper for dynamic HTML rendering.
+
 ## v2.5.2
 - **Copy Error Button on Error/Warning Popups**: Added a 1-click `Copy Error` / `Copy Details` button to the Neo-Brutalist popup dialog (backed by native Rust clipboard with WebView fallback) so error text can be pasted straight into bug reports or chat.
 - **Single-Instance Guard & Already-Open Popup**: Added a Windows named-mutex check on startup so launching SnipVR.IQ while it is already running focuses the existing window, shows an "Already Open" popup, and prevents duplicate windows.
