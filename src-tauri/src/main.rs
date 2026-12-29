@@ -932,7 +932,112 @@ fn cmd_qa_stop_live_log(state: State<'_, AppState>) -> Result<LiveLogStatus, Str
     })
 }
 
+#[tauri::command]
+fn cmd_copy_text(text: String) -> Result<(), String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {e}"))?;
+    cb.set_text(text).map_err(|e| format!("Clipboard copy error: {e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+mod single_instance {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    type Handle = *mut std::ffi::c_void;
+    type Hwnd = *mut std::ffi::c_void;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_RESTORE: i32 = 9;
+    const MB_OK: u32 = 0x0000_0000;
+    const MB_ICONINFORMATION: u32 = 0x0000_0040;
+    const MB_TOPMOST: u32 = 0x0004_0000;
+    const MB_SETFOREGROUND: u32 = 0x0001_0000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *mut std::ffi::c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> Handle;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> Hwnd;
+        fn ShowWindow(h_wnd: Hwnd, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(h_wnd: Hwnd) -> i32;
+        fn MessageBoxW(
+            h_wnd: Hwnd,
+            lp_text: *const u16,
+            lp_caption: *const u16,
+            u_type: u32,
+        ) -> i32;
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub struct InstanceGuard(Handle);
+
+    impl Drop for InstanceGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    /// Acquire a per-user Windows named mutex. If another SnipVR.IQ is already open,
+    /// focus the existing window, show a clear popup, and return None.
+    pub fn acquire_or_notify() -> Option<InstanceGuard> {
+        let mutex_name = to_wide("Local\\SnipVR_IQ_SingleInstance_Mutex_v1");
+        unsafe {
+            let handle = CreateMutexW(ptr::null_mut(), 1, mutex_name.as_ptr());
+            if handle.is_null() {
+                return Some(InstanceGuard(ptr::null_mut()));
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
+
+                let win_title = to_wide("SnipVR.IQ");
+                let hwnd = FindWindowW(ptr::null(), win_title.as_ptr());
+                if !hwnd.is_null() {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                }
+
+                let caption = to_wide("SnipVR.IQ Already Open");
+                let body = to_wide(
+                    "SnipVR.IQ is already running.\n\nSwitching you to the open window instead of opening a duplicate.",
+                );
+                MessageBoxW(
+                    hwnd,
+                    body.as_ptr(),
+                    caption.as_ptr(),
+                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND,
+                );
+                return None;
+            }
+            Some(InstanceGuard(handle))
+        }
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    let _instance_guard = match single_instance::acquire_or_notify() {
+        Some(g) => g,
+        None => return,
+    };
+
     let temp_dir = std::env::temp_dir().join(format!("snipvr_iq_quest_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_dir);
     let cleanup_dir = temp_dir.clone();
@@ -957,6 +1062,7 @@ fn main() {
             open_folder,
             cmd_open_qa_folder,
             open_url,
+            cmd_copy_text,
             cmd_check_update,
             cmd_download_and_install_update,
             expand_video_paths,

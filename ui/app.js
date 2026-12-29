@@ -1,4 +1,4 @@
-const APP_VERSION = "2.5.1";
+const APP_VERSION = "2.5.2";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/xrvnsp/SnipVR.IQ/releases/latest";
 
 const { invoke } = window.__TAURI__.core;
@@ -40,6 +40,7 @@ function _showNeoDialog({ text, title = "SnipVR.IQ", kind = "info", isConfirm = 
       const bodyEl = document.getElementById("neo-dialog-body");
       const okBtn = document.getElementById("neo-dialog-ok");
       const cancelBtn = document.getElementById("neo-dialog-cancel");
+      const copyBtn = document.getElementById("neo-dialog-copy");
 
       if (!modal || !card || !okBtn) {
         resolve(isConfirm ? false : undefined);
@@ -79,10 +80,41 @@ function _showNeoDialog({ text, title = "SnipVR.IQ", kind = "info", isConfirm = 
       cancelBtn.textContent = cancelLabel || "No";
       cancelBtn.classList.toggle("hidden", !isConfirm);
 
+      const showCopy = !isConfirm && (resolvedKind === "error" || resolvedKind === "warning");
+      const defaultCopyLabel = resolvedKind === "error" ? "Copy Error" : "Copy Details";
+      let copyResetTimer = null;
+      if (copyBtn) {
+        copyBtn.textContent = defaultCopyLabel;
+        copyBtn.classList.toggle("hidden", !showCopy);
+      }
+
+      const onCopy = async () => {
+        const payload = `[${title || "SnipVR.IQ"}]\n${String(text ?? "")}`;
+        let copied = false;
+        try {
+          await invoke("cmd_copy_text", { text: payload });
+          copied = true;
+        } catch (_) {
+          try {
+            await navigator.clipboard.writeText(payload);
+            copied = true;
+          } catch (_) {}
+        }
+        if (copyBtn) {
+          copyBtn.textContent = copied ? "✓ Copied!" : "Copy Failed";
+          if (copyResetTimer) clearTimeout(copyResetTimer);
+          copyResetTimer = setTimeout(() => {
+            if (copyBtn) copyBtn.textContent = defaultCopyLabel;
+          }, 1600);
+        }
+      };
+
       const finish = (val) => {
+        if (copyResetTimer) clearTimeout(copyResetTimer);
         modal.classList.add("hidden");
         okBtn.removeEventListener("click", onOk);
         cancelBtn.removeEventListener("click", onCancel);
+        if (copyBtn) copyBtn.removeEventListener("click", onCopy);
         backdrop.removeEventListener("click", onCancel);
         window.removeEventListener("keydown", onKey);
         resolve(isConfirm ? Boolean(val) : undefined);
@@ -102,6 +134,7 @@ function _showNeoDialog({ text, title = "SnipVR.IQ", kind = "info", isConfirm = 
 
       okBtn.addEventListener("click", onOk);
       cancelBtn.addEventListener("click", onCancel);
+      if (copyBtn && showCopy) copyBtn.addEventListener("click", onCopy);
       backdrop.addEventListener("click", onCancel);
       window.addEventListener("keydown", onKey);
 

@@ -1584,6 +1584,10 @@ html, body {
   min-width: 82px;
 }
 
+#neo-dialog-copy {
+  margin-right: auto;
+}
+
 /* ============================================================
    QA Date Filter & Neo-Brutalist Log Selection UI
    ============================================================ */

@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.5.2
+- **Copy Error Button on Error/Warning Popups**: Added a 1-click `Copy Error` / `Copy Details` button to the Neo-Brutalist popup dialog (backed by native Rust clipboard with WebView fallback) so error text can be pasted straight into bug reports or chat.
+- **Single-Instance Guard & Already-Open Popup**: Added a Windows named-mutex check on startup so launching SnipVR.IQ while it is already running focuses the existing window, shows an "Already Open" popup, and prevents duplicate windows.
+
 ## v2.5.1
 - **Fixed Dev Tab & Global Drag-and-Drop**: Restored missing `init()` bootstrap call so native Tauri v2 drag-and-drop (`onDragDropEvent` + `tauri://drag-*` fallback), live progress listeners, and Quest status polling initialize reliably on startup.
 - **Floating Drag-and-Drop Hover Overlay**: Added a high-contrast floating drop panel that appears immediately when dragging `.apk`, `.obb`, build folders, or videos over the window, with Dev-tab-specific sideload guidance.
